@@ -196,6 +196,7 @@ IU.process = function () {
 					+ ' uploads are not enabled.'));
 		}
 		image.ext = spec.ext;
+		image.can_animate = !!spec.animated;
 		self.verify_image();
 	});
 };
@@ -406,6 +407,8 @@ IU.verify_image = function () {
 	};
 	if (image.ext == '.png' && !image.video)
 		checks.apng = detect_apng.bind(null, image.path);
+	if (image.can_animate && !image.video)
+		checks.frames = frame_count.bind(null, this.tagged_path);
 
 	var self = this;
 	async.parallel(checks, function (err, rs) {
@@ -417,6 +420,9 @@ IU.verify_image = function () {
 		image.dims = [rs.dims.width, rs.dims.height];
 		if (rs.apng)
 			image.apng = 1;
+		// Lets clients play it in place of the still thumbnail
+		if (rs.apng || rs.frames > 1)
+			image.anim = 1;
 		self.verified();
 	});
 };
@@ -702,6 +708,16 @@ function identify(taggedName, callback) {
 		else
 			callback(null, {width: parseInt(m[1], 10),
 					height: parseInt(m[2], 10)});
+	});
+}
+
+// Number of frames in an image. Never fails; an image we can not count the
+// frames of is simply treated as a still.
+function frame_count(taggedName, callback) {
+	var args = ['-ping', '-format', '%n\n', taggedName];
+	child_process.execFile(identifyBin, args, function (err, stdout) {
+		var n = err ? 1 : parseInt(stdout, 10);
+		callback(null, n > 0 ? n : 1);
 	});
 }
 

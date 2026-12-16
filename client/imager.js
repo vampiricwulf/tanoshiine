@@ -63,10 +63,10 @@ var Hidamari = {
 		oneeSama.spoilToggle = toggle;
 		this.renderThumbnail();
 	},
-	// Toggle animated GIF thumbnails
+	// Toggle animated thumbnails (GIF, APNG, WebP, AVIF, JPEG XL)
 	toggleAutogif: function(model, toggle){
 		var img = this.model.get('image');
-		if (!img || !/\.gif$/i.test(img.src) || options.get('thumbs') == 'hide')
+		if (!is_animated_image(img) || options.get('thumbs') == 'hide')
 			return;
 		oneeSama.autoGif = toggle;
 		this.renderThumbnail();

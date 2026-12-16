@@ -12,13 +12,15 @@ var fs = require('fs');
 /* IMAGES (and other ImageMagick-handled documents) */
 
 // `flag` is the imager config key that enables the type; none = always on.
+// `animated` marks formats that may hold several frames. APNG is detected
+// separately.
 var IMAGES = {
 	png: {ext: '.png', name: 'PNG'},
 	jpg: {ext: '.jpg', name: 'JPEG'},
-	gif: {ext: '.gif', name: 'GIF'},
-	webp: {ext: '.webp', name: 'WebP', flag: 'WEBP'},
-	jxl: {ext: '.jxl', name: 'JPEG XL', flag: 'JXL'},
-	avif: {ext: '.avif', name: 'AVIF', flag: 'AVIF'},
+	gif: {ext: '.gif', name: 'GIF', animated: true},
+	webp: {ext: '.webp', name: 'WebP', flag: 'WEBP', animated: true},
+	jxl: {ext: '.jxl', name: 'JPEG XL', flag: 'JXL', animated: true},
+	avif: {ext: '.avif', name: 'AVIF', flag: 'AVIF', animated: true},
 	svg: {ext: '.svg', name: 'SVG', flag: 'SVG'},
 	pdf: {ext: '.pdf', name: 'PDF', flag: 'PDF'},
 };

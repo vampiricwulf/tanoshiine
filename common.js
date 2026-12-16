@@ -705,10 +705,16 @@ OS.gazou = function (info, toppu) {
 
 thumbStyles = ['small', 'sharp', 'large', 'hide'];
 
+// Can the image itself stand in for its thumbnail to animate it? Uploads
+// from before the `anim` flag existed are only known to be animated if GIF.
+function is_animated_image(info) {
+	return !!info && (!!info.anim || !!info.apng
+			|| /\.gif$/i.test(info.src || ''));
+}
+
 OS.gazou_img = function (info, toppu, href) {
-	var src, thumb;
+	var src, thumb, still;
 	var imgPaths = this.image_paths();
-	var matchGIF = info.src ? /\.gif$/.test(info.src) : false;
 	var matchSVG = info.src ? /\.svg$/.test(info.src) : false;
 	if (!info.vint)
 		src = thumb = encodeURI(imgPaths.src + info.src);
@@ -727,8 +733,14 @@ OS.gazou_img = function (info, toppu, href) {
 		src = encodeURI('../outbound/hash/' + info.MD5);
 		thumb = imgPaths.vint + info.vint;
 	}
-	else if ((matchGIF && this.autoGif) || matchSVG) {
+	else if ((this.autoGif && is_animated_image(info)) || matchSVG) {
 		thumb = src;
+		// Not every browser can display every format (JPEG XL, AVIF).
+		// Those get the still thumbnail after all.
+		if (!matchSVG && this.thumbStyle != 'small' && info.mid)
+			still = encodeURI(imgPaths.mid + info.mid);
+		else if (!matchSVG && info.thumb)
+			still = encodeURI(imgPaths.thumb + info.thumb);
 		if (!toppu && this.thumbStyle == 'large') {
 			tw *= 2;
 			th *= 2;
@@ -749,6 +761,10 @@ OS.gazou_img = function (info, toppu, href) {
 	}
 
 	var img = '<img src="'+thumb+'"';
+	if (still) {
+		img += ' onerror="this.onerror=null;this.src=\''
+			+ still.replace(/'/g, '%27') + '\'"';
+	}
 	if (tw && th)
 		img += ' width="'+tw+'" height="'+th+'">';
 	else

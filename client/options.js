@@ -408,9 +408,9 @@ function parent_model($el) {
 	}
 
 	option_autogif.id = 'autogif';
-	option_autogif.label = 'Animated GIF Thumbnails';
+	option_autogif.label = 'Animated Thumbnails';
 	option_autogif.type = 'checkbox';
-	option_autogif.tooltip = 'Animate GIF thumbnails';
+	option_autogif.tooltip = 'Animate thumbnails of GIF, APNG, WebP, AVIF and JPEG XL images';
 	option_autogif.tab = tabs.Style;
 
 	/* TOP BANNER TOGGLE */
