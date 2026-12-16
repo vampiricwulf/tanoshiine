@@ -78,6 +78,11 @@ var config = {
 	CURFEW_BOARDS: ['moe'],
 
 	SUGGESTIONBOX: false,
+	// The suggestion box files issues in this GitHub repository. The token needs
+	// permission to create issues there (fine-grained: Issues, read and write).
+	GITHUB_REPO_OWNER: '',
+	GITHUB_REPO_NAME: '',
+	GITHUB_TOKEN: '',
 
 	SELFBANTIME: {
 		1: 5*60*1000,
