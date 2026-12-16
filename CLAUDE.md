@@ -11,7 +11,6 @@ Real-time imageboard (doushio fork) built with Node.js, Redis, SockJS, and Backb
 - Node.js, Redis server, ImageMagick, ffmpeg + ffprobe, pngquant, exiftool
 - The imager looks up `identify`, `convert`, `ffmpeg`, `ffprobe`, `exiftool` and `pngquant` by name via `which` once at startup, so swapping a binary requires a server restart
 - WebP/AVIF/JPEG XL need an ImageMagick with those delegates (`identify -list format`); stripping their metadata (`DEL_EXIF`) needs a recent exiftool
-- `common.js` detects the server by `typeof navigator === 'undefined'`, which is false on Node 21+ (global `navigator`), so the server needs an older Node
 - C++ build tools (node-gyp) for native addons (tripcode, APNG detection, perceptual hash)
 
 ## Setup

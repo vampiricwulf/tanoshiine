@@ -1,6 +1,8 @@
 // Define vars both on server and client
 var _, common, config, DEF,
-	isNode = typeof navigator === 'undefined';
+	// Not told by `navigator`: node has one too since v21
+	isNode = typeof process !== 'undefined'
+		&& !!(process.versions && process.versions.node);
 
 if (isNode) {
 	_ = require('underscore');

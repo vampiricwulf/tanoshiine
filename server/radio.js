@@ -6,14 +6,14 @@ var _ = require('underscore'),
     caps = require('./caps'),
     common = require('../common'),
     okyaku = require('./okyaku'),
-    expat = require('node-expat'),
     request = require('request'),
     winston = require('winston');
 
 var RADIO_IDENT = {auth: 'Radio', ip: '127.0.0.1'};
 var RADIO_MOUNT = '/testasfuck';
 var PRIORITY_RADIO_MOUNT = '/radio';
-var ICECAST_POLL_URL = 'http://localhost:8000/poll.xsl';
+// By address: "localhost" can come out as ::1, where icecast does not listen
+var ICECAST_POLL_URL = 'http://127.0.0.1:8000/poll.xsl';
 var M3U_URL = 'http://radio.tanoshiine.info/testasfuck.m3u';
 var PRIORITY_M3U_URL = 'http://radio.tanoshiine.info/radio.m3u';
 var SHORT_INTERVAL = 3 * 1000;
@@ -105,44 +105,54 @@ function format_icecast(mounts) {
 	return {msg: msg};
 }
 
+/*
+ * Reads what upkeep/poll.xsl makes of icecast's status: a <mounts> element
+ * holding a <mount> for each stream, and in those one plain element for each
+ * value. That is all the XML there is to it, so it is picked apart here
+ * rather than by an XML parser, which had to be a native add-on built for
+ * one particular version of node.
+ * cb(err, {mount point: {point, name, listeners, title, ...}})
+ */
 function parse_icecast(input, cb) {
-	var mounts = {}, curMount, thisKey, thisVal;
-	var parser = new expat.Parser('UTF-8');
-	parser.on('startElement', function (name, data) {
-		if (name == 'mount') {
-			curMount = {};
-			return;
+	var mounts = {};
+	input = String(input);
+	// No streams at all
+	if (/<mounts\s*\/>/.test(input))
+		return cb(null, mounts);
+	var all = /<mounts\s*>([\s\S]*)<\/mounts\s*>/.exec(input);
+	if (!all)
+		return cb('No mounts in the icecast poll.');
+	var mountRe = /<mount\s*>([\s\S]*?)<\/mount\s*>/g, fieldRe, m, f;
+	while ((m = mountRe.exec(all[1]))) {
+		var mount = {};
+		// <key>value</key>, or <key/> for an empty value
+		fieldRe = /<([\w.:-]+)\s*(?:\/>|>([^<]*)<\/\1\s*>)/g;
+		while ((f = fieldRe.exec(m[1])))
+			mount[f[1]] = xml_text(f[2] || '').trim();
+		if (mount.point)
+			mounts[mount.point] = mount;
+		else
+			winston.warn("Unknown mount: " + JSON.stringify(mount));
+	}
+	cb(null, mounts);
+}
+
+var xml_entities = {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'"};
+
+// The text an XML parser would hand over: with character references resolved
+function xml_text(text) {
+	return text.replace(/&(?:#x([0-9a-fA-F]+)|#(\d+)|(\w+));/g,
+				function (whole, hex, dec, name) {
+		if (name)
+			return name in xml_entities ? xml_entities[name] : whole;
+		var code = hex ? parseInt(hex, 16) : parseInt(dec, 10);
+		try {
+			return String.fromCodePoint(code);
 		}
-		if (curMount) {
-			thisKey = name;
-			thisVal = [];
+		catch (e) {
+			return whole;
 		}
 	});
-	parser.on('text', function (val) {
-		if (thisKey)
-			thisVal.push(val);
-	});
-	parser.on('endElement', function (name) {
-		if (thisKey) {
-			if (name != thisKey)
-				winston.error("Unmatched or nested?!");
-			curMount[thisKey] = thisVal.join('').trim();
-			thisKey = thisVal = null;
-		}
-		else if (name == 'mount') {
-			if (curMount.point)
-				mounts[curMount.point] = curMount;
-			else
-				winston.warn("Unknown mount: " + curMount);
-			curMount = null;
-		}
-		else if (name == 'mounts') {
-			parser.removeAllListeners();
-			cb(null, mounts);
-		}
-	});
-	parser.on('error', cb);
-	parser.parse(input);
 }
 
 var reduce_regexp = /&(?:amp|lt|gt|quot);/g;

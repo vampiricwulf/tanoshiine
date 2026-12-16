@@ -1,4 +1,6 @@
-var isNode = typeof navigator === 'undefined';
+// Server or browser? Not told by `navigator`: node has one too since v21.
+var isNode = typeof process !== 'undefined'
+	&& !!(process.versions && process.versions.node);
 
 // Define vars, if undefined (on the server)
 var DEF = isNode ? exports : {},

@@ -26,7 +26,7 @@ Note: The git master branch contains the development version of the board. For m
 * ImageMagick. WebP, AVIF and JPEG XL uploads need a build with those delegates (check `identify -list format`)
 * gcc, g++, make
 * libpng with development headers
-* [Node.js](https://nodejs.org) 12 to 20 (Latest tested version is 14.5.0; 21 and later are not supported yet)
+* [Node.js](https://nodejs.org) 14 or later
 * redis
 * [captchouli](https://github.com/bakape/captchouli)
 
@@ -38,7 +38,6 @@ Note: The git master branch contains the development version of the board. For m
 
 ### Optional npm dependancies
 * ~~daemon~~ (broken currently)
-* icecast now-playing banners: node-expat
 * [send](https://github.com/visionmedia/send) (if you want to serve static files directly from the node.js process; useful in debug mode also)
 * suggestion box: github
 
