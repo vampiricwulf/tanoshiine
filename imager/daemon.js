@@ -7,6 +7,7 @@ var async = require('async'),
 	imagerDb = require('./db'),
 	index = require('./'),
 	findapng = require('./findapng.node'),
+	formats = require('./formats'),
 	formidable = require('formidable'),
 	fs = require('fs'),
 	jobs = require('./jobs'),
@@ -15,21 +16,7 @@ var async = require('async'),
 	util = require('util'),
 	winston = require('winston');
 
-var IMAGE_EXTS = ['.png', '.jpg', '.gif'];
-if (config.WEBM) {
-	IMAGE_EXTS.push('.webm');
-	IMAGE_EXTS.push('.mp4');
-	// Daemon currently broken
-	/*if (!config.DAEMON) {
-		console.warn("Please enable imager.config.DAEMON security.");
-	}*/
-}
-if (config.SVG)
-	IMAGE_EXTS.push('.svg');
-if (config.AUDIOFILES)
-  IMAGE_EXTS.push('.mp3', '.ogg', '.wav');
-if (config.PDF)
-	IMAGE_EXTS.push('.pdf');
+var ACCEPTED_EXTS = formats.accepted_exts(config);
 
 function new_upload(req, resp) {
 	var upload = new ImageUpload;
@@ -179,304 +166,232 @@ IU.process = function () {
 	if (this.failed)
 		return;
 	var image = this.image;
-	var filename = image.filename || image.name;
-	image.ext = path.extname(filename).toLowerCase();
-	if (image.ext == '.jpeg')
-		image.ext = '.jpg';
-	if (IMAGE_EXTS.indexOf(image.ext) < 0)
+	var filename = image.filename || image.name || '';
+	var uploadExt = formats.normalize_ext(path.extname(filename));
+	if (ACCEPTED_EXTS.indexOf(uploadExt) < 0)
 		return this.failure(Muggle('Invalid image format.'));
 	image.imgnm = filename.substr(0, 256);
 
 	this.status('Verifying...');
-	if (image.ext == '.webm' || image.ext == '.mp4')
-		video_still(image.path, this.verify_video.bind(this));
-	else if (/\.(mp3|ogg|wav)/.test(image.ext))
-    audio_still(image.path, this.verify_audio.bind(this));
-  else
-		this.verify_image();
+	// The extension only gates what may be uploaded at all. What the file
+	// actually is gets decided by its contents.
+	var self = this;
+	formats.sniff_file(image.path, function (err, type) {
+		if (err)
+			return self.failure(Muggle('Upload went missing.', err));
+		// SVG has no magic number to go by
+		if (!type && uploadExt == '.svg')
+			type = 'svg';
+		if (!type) {
+			if (!config.WEBM && !config.AUDIOFILES)
+				return self.failure(Muggle('Invalid image format.'));
+			return jobs.schedule(new MediaJob(image.path, uploadExt),
+					self.verify_media.bind(self));
+		}
+		var spec = formats.IMAGES[type];
+		if (!spec)
+			return self.failure(Muggle('Unsupported file type.'));
+		if (spec.flag && !config[spec.flag]) {
+			return self.failure(Muggle(spec.name
+					+ ' uploads are not enabled.'));
+		}
+		image.ext = spec.ext;
+		self.verify_image();
+	});
 };
 
-function StillJob(src) {
+// Input options that keep ffmpeg and ffprobe to the formats we accept
+var inputGuard = formats.FFMPEG_INPUT_GUARD;
+
+var FFMPEG_OPTS = {
+	env: Object.assign({}, process.env, {AV_LOG_FORCE_NOCOLOR: '1'}),
+	maxBuffer: 4 * 1024 * 1024,
+	// Stay within the job timeout, so no orphans are left running
+	timeout: 25 * 1000,
+};
+
+function ffmpeg_args(/* argument lists */) {
+	return Array.prototype.concat.apply(
+			['-hide_banner', '-loglevel', 'error', '-nostdin'],
+			arguments);
+}
+
+/*
+ * Inspects an audio or video upload with ffprobe, validates the container
+ * and its codecs and produces a still image to thumbnail. Finishes with
+ * the formats.classify() result extended by
+ *   still_path: PNG to pass off as the image for thumbnailing
+ *   hash: (audio only) duplicate detection hash of the content
+ */
+function MediaJob(src, uploadExt) {
 	jobs.Job.call(this);
 	this.src = src;
+	this.uploadExt = uploadExt;
 }
-util.inherits(StillJob, jobs.Job);
+util.inherits(MediaJob, jobs.Job);
 
-StillJob.prototype.describe_job = function () {
-	return "FFmpeg video still of " + this.src;
+MediaJob.prototype.describe_job = function () {
+	return "FFmpeg inspection of " + this.src;
 };
 
-StillJob.prototype.perform_job = function () {
-  var self = this;
-  self.get_length();
-}
-
-StillJob.prototype.get_length = function () {
-  var self = this;
-  var length, total = 0;
-  child_process.execFile(ffprobeBin, ['-hide_banner', '-loglevel', 'info', this.src],
-  function(err, stdout, stderr){
-	var is_webm = /matroska,webm, from/i.test(stderr);
-	var is_mp4 = /mov,mp4,m4a,3gp,3g2,mj2, from/i.test(stderr);
-	if (!is_webm && !is_mp4) {
-		self.finish_job(Muggle('Video stream is not WebM/MP4.'));
-		return;
-	}
-    var l = stderr.match(/Duration: (\d{2}):(\d{2}):(\d{2})\.(\d{2})/);
-    if (l){
-      var h = (l[1] != '00' ? l[1] + 'h' : '');
-      var m = (l[2] != '00' ? l[2] + 'm' : '');
-      var s = (l[3] != '00' ? l[3] + 's' : '');
-      total = parseFloat(parseFloat(l[1])*3600 +
-      parseFloat(l[2])*60 + parseFloat(l[3]) + '.' + parseFloat(l[4]));
-      length = h + m + s;
-    }
-	var encoder = stderr.match(/Video: ([\S]+)/);
-	if (!encoder) {
-		self.finish_job(Muggle('No video stream present in file.'));
-		return;
-	} else {
-		encoder = encoder[1];
-	}
-	encoder = encoder.slice(-1) == ',' ? encoder.slice(0,-1) : encoder;
-	if (encoder == 'vp8')
-		encoder = 'libvpx';
-	else if (encoder == 'vp9')
-		encoder = 'libvpx-vp9';
-	else
-		encoder = encoder;
-    self.encode_thumb(length, total, encoder);
-  });
-}
-
-StillJob.prototype.encode_thumb = function (length, total, encoder) {
-	var dest = index.media_path('tmp', 'still_'+etc.random_id());
-	var args = ['-hide_banner', '-loglevel', 'info',
-			'-c:v', encoder,
-			'-ss', (total < 8 ? 0 : 5 ),
-			'-i', this.src,
-			'-f', 'image2', '-vframes', '1', '-c:v', 'png',
-			'-y', dest];
-	var opts = {env: {AV_LOG_FORCE_NOCOLOR: '1'}};
+MediaJob.prototype.perform_job = function () {
 	var self = this;
-	child_process.execFile(ffmpegBin, args, opts,
+	var args = ['-v', 'error'].concat(inputGuard,
+			['-print_format', 'json', '-show_format', '-show_streams',
+			this.src]);
+	child_process.execFile(ffprobeBin, args, FFMPEG_OPTS,
 				function (err, stdout, stderr) {
-		var lines = stderr ? stderr.split('\n') : [];
-		var first = lines[0];
-		if (err) {
-			var msg;
-			if (/no such file or directory/i.test(first))
-				msg = "Video went missing.";
-			else if (/invalid data found when/i.test(first))
-				msg = "Invalid video file.";
-			else if (/^ffmpeg version/i.test(first))
-				msg = "Server's ffmpeg is too old.";
-			else {
-				msg = "Unknown video reading error.";
-				winston.warn("Unknown ffmpeg output: "+first);
+		var probe;
+		if (!err) {
+			try {
+				probe = JSON.parse(stdout);
 			}
-			fs.unlink(dest, function (err) {
-				self.finish_job(Muggle(msg, stderr));
-			});
-			return;
+			catch (e) {
+				err = e;
+			}
 		}
+		if (err) {
+			return self.finish_job(Muggle(
+				'Invalid or unsupported file.', stderr || err));
+		}
+		var info = formats.classify(probe, self.uploadExt, config);
+		if (info.error)
+			return self.finish_job(Muggle(info.error));
+		self.info = info;
+		self.dest = index.media_path('tmp', 'still_' + etc.random_id());
+		if (info.kind == 'video')
+			self.video_still(info.duration < 8 ? 0 : 5);
+		else
+			self.audio_hash();
+	});
+};
 
-		/* Could have false positives due to chapter titles. Bah. */
-		var has_audio = /audio:\s*(vorbis|aac|opus)/i.test(stderr);
+// Removes any partial still and fails the job
+MediaJob.prototype.abort = function (msg, reason) {
+	var self = this;
+	fs.unlink(this.dest, function () {
+		self.finish_job(Muggle(msg, reason));
+	});
+};
 
-		self.finish_job(null, {
-			still_path: dest,
-			has_audio: has_audio,
-			length: length,
-			type: (encoder != 'h264' ? 'webm' : 'mp4'),
+MediaJob.prototype.succeed = function () {
+	this.info.still_path = this.dest;
+	this.finish_job(null, this.info);
+};
+
+// ffmpeg's exit code and log are not reliable indicators of success (seeking
+// past the end "succeeds" without writing anything), so go by the output.
+MediaJob.prototype.check_still = function (callback) {
+	fs.stat(this.dest, function (err, stat) {
+		callback(!err && stat.size > 0);
+	});
+};
+
+MediaJob.prototype.video_still = function (seek) {
+	var self = this;
+	// The decoder is left for ffmpeg to pick according to the stream
+	var args = ffmpeg_args(inputGuard, ['-ss', String(seek),
+			'-i', this.src, '-map', '0:' + this.info.video_index,
+			'-frames:v', '1', '-f', 'image2', '-update', '1',
+			'-c:v', 'png', '-y', this.dest]);
+	child_process.execFile(ffmpegBin, args, FFMPEG_OPTS,
+				function (err, stdout, stderr) {
+		self.check_still(function (ok) {
+			if (ok)
+				return self.succeed();
+			// The stream may be shorter than the container claims
+			if (seek > 0)
+				return self.video_still(0);
+			winston.warn('ffmpeg still failure: '
+					+ String(stderr || err).slice(0, 500));
+			self.abort('Unable to decode video.', stderr || err);
 		});
 	});
 };
 
-function video_still(src, cb) {
-	jobs.schedule(new StillJob(src), cb);
-}
-
-function AudioStillJob(src) {
-  jobs.Job.call(this);
-  this.src = src;
-}
-util.inherits(AudioStillJob, jobs.Job);
-
-AudioStillJob.prototype.describe_job = function () {
-  return "FFmpeg audio still of " + this.src;
-};
-
-
-AudioStillJob.prototype.perform_job = function () {
-  var self = this;
-  self.get_info();
-}
-
-AudioStillJob.prototype.get_info = function () {
-  var self = this;
-  var audioData = {};
-  child_process.execFile(ffprobeBin, [this.src],
-  function(err, stdout, stderr){
-    var type = stderr.match(/Input #0, (.{3})/);
-    if (type)
-      audioData.type = type[1];
-    var title = stderr.match(/title\s+: (.*)/i);
-    if (title)
-      audioData.title = title[1];
-    var artist = stderr.match(/artist\s+: (.*)/i);
-    if (artist)
-      audioData.artist = artist[1];
-    var l = stderr.match(/Duration: (\d{2}):(\d{2}):(\d{2})\.(\d{2})/);
-    if (l){
-      var h = (l[1] != '00' ? l[1] + 'h' : '');
-      var m = (l[2] != '00' ? l[2] + 'm' : '');
-      var s = (l[3] != '00' ? l[3] + 's' : '');
-      audioData.total = parseFloat(parseFloat(l[1])*3600 +
-      parseFloat(l[2])*60 + parseFloat(l[3]) + '.' + parseFloat(l[4]));
-      audioData.length = h + m + s;
-    }
-    self.short_test(audioData);
-  });
-}
-
-AudioStillJob.prototype.short_test = function (audioData) {
+// Spectrograms and placeholder images say nothing reliable about what a
+// sound is, so audio is deduplicated by a digest of its decoded samples.
+// This survives tag edits and remuxing, though not re-encoding.
+MediaJob.prototype.audio_hash = function () {
 	var self = this;
-  var dest = index.media_path('tmp', 'still_'+etc.random_id());
-  if (audioData.total <= 10) {
+	var args = ffmpeg_args(inputGuard, ['-i', this.src,
+			'-map', '0:' + this.info.audio_index,
+			// The md5 muxer, as builds before FFmpeg 3.1 lack the hash one
+			'-f', 'md5', '-hash', 'sha256', '-']);
+	child_process.execFile(ffmpegBin, args, FFMPEG_OPTS,
+				function (err, stdout, stderr) {
+		var m = !err && /^SHA256=([0-9a-f]{64})\s*$/im.exec(stdout);
+		if (!m)
+			return self.abort('Unable to decode audio.', stderr || err);
+		self.info.hash = hex_to_hash(m[1]);
+		self.audio_still();
+	});
+};
+
+MediaJob.prototype.audio_still = function () {
+	var self = this;
+	var total = this.info.duration;
+	// Too short for a meaningful spectrum
+	if (!(total > 10)) {
 		if (!config.AUDIOFILE_IMAGE) {
-			var msg = "Failure serverside.";
-			var prob = "Missing AUDIOFILE_IMAGE.";
-			winston.warn(prob);
-			fs.unlink(dest, function (err) {
-				self.finish_job(Muggle(msg, prob));
-			});
-			return;
+			winston.warn('Missing AUDIOFILE_IMAGE.');
+			return this.abort('Failure serverside.',
+					'Missing AUDIOFILE_IMAGE.');
 		}
-		fs.readFile(config.AUDIOFILE_IMAGE, function (errRead, img) {
-			if (errRead) {
-        var msg = "Failure serverside.";
-				var prob = "Error reading AUDIOFILE_IMAGE";
-				winston.warn(prob);
-        fs.unlink(dest, function (err) {
-          self.finish_job(Muggle(msg, prob));
-        });
-        return;
+		return fs.copyFile(config.AUDIOFILE_IMAGE, this.dest,
+					function (err) {
+			if (err) {
+				winston.warn('Error copying AUDIOFILE_IMAGE: ' + err);
+				return self.abort('Failure serverside.', err);
 			}
-			fs.writeFile(dest, img, function (errWrite) {
-				if (errWrite) {
-	        var msg = "Failure serverside.";
-					var prob = "Error copying AUDIOFILE_IMAGE";
-					winston.warn(prob);
-	        fs.unlink(dest, function (err) {
-	          self.finish_job(Muggle(msg, prob));
-	        });
-	        return;
-				}
-		    self.finish_job(null, {
-		      still_path: dest,
-		      length: audioData.length,
-		      audiotype: audioData.type,
-		      title: audioData.title,
-		      artist: audioData.artist,
-		    });
-			});
+			self.succeed();
 		});
-  } else {
-		self.encode_thumb(audioData, dest);
 	}
-}
-
-AudioStillJob.prototype.encode_thumb = function (audioData, dest) {
-  var self = this;
-  var args = ['-hide_banner', '-loglevel', 'info',
-  '-f', 'lavfi', '-ss', (Math.floor(audioData.total/2) <= 10 ?
-  Math.floor(audioData.total - audioData.total/10) : Math.floor(audioData.total/2)),
-  '-i', 'amovie=' + this.src + ', asplit [a][out1];[a] showspectrum=mode=separate:color=intensity:slide=1:scale=cbrt [out0]',
-  '-f', 'image2', '-vframes', '1', '-vcodec', 'png',
-  '-y', dest];
-  var opts = {env: {AV_LOG_FORCE_NOCOLOR: '1'}};
-  child_process.execFile(ffmpegBin, args, opts,
-    function (err, stdout, stderr) {
-      var lines = stderr ? stderr.split('\n') : [];
-      var first = lines[0];
-      if (err) {
-        var msg;
-        if (/no such file or directory/i.test(first))
-          msg = "Audio went missing.";
-        else if (/invalid data found when/i.test(first))
-          msg = "Invalid audio file.";
-        else if (/^ffmpeg version/i.test(first))
-          msg = "Server's ffmpeg is too old.";
-        else {
-          msg = "Unknown audio reading error.";
-          winston.warn("Unknown ffmpeg output: "+first);
-        }
-        fs.unlink(dest, function (err) {
-          self.finish_job(Muggle(msg, stderr));
-        });
-        return;
-      }
-
-      self.finish_job(null, {
-        still_path: dest,
-        length: audioData.length,
-        audiotype: audioData.type,
-        title: audioData.title,
-        artist: audioData.artist,
-      });
-  });
+	var half = Math.floor(total / 2);
+	var seek = half <= 10 ? Math.floor(total - total / 10) : half;
+	var args = ffmpeg_args(inputGuard, ['-i', this.src,
+			'-filter_complex', '[0:' + this.info.audio_index + ']'
+				+ 'showspectrum=mode=separate:color=intensity'
+				+ ':slide=1:scale=cbrt[v]',
+			'-map', '[v]', '-ss', String(seek),
+			'-frames:v', '1', '-f', 'image2', '-update', '1',
+			'-c:v', 'png', '-y', this.dest]);
+	child_process.execFile(ffmpegBin, args, FFMPEG_OPTS,
+				function (err, stdout, stderr) {
+		self.check_still(function (ok) {
+			if (ok)
+				return self.succeed();
+			winston.warn('ffmpeg spectrum failure: '
+					+ String(stderr || err).slice(0, 500));
+			self.abort('Unable to decode audio.', stderr || err);
+		});
+	});
 };
 
-function audio_still(src, cb) {
-  jobs.schedule(new AudioStillJob(src), cb);
-}
-
-IU.verify_audio = function (err, info) {
-  if (err)
-    return this.failure(err);
-  var self = this;
-  this.db.track_temporary(info.still_path, function (err) {
-    if (err)
-      winston.warn("Tracking error: " + err);
-    // pretend it's a PNG for the next steps
-    var image = self.image;
-    image.video = image.path;
-    image.path = info.still_path;
-    image.ext = '.png';
-    if (info.length)
-      image.length = info.length;
-    if (info.audiotype)
-      image.audiofile = info.audiotype;
-    if (info.title)
-      image.title = info.title;
-    if (info.artist)
-      image.artist = info.artist;
-    self.verify_image();
-  });
-};
-
-IU.verify_video = function (err, info) {
+IU.verify_media = function (err, info) {
 	if (err)
 		return this.failure(err);
 	var self = this;
 	this.db.track_temporary(info.still_path, function (err) {
 		if (err)
 			winston.warn("Tracking error: " + err);
-		if (info.has_audio && !config.WEBM_AUDIO)
-			return self.failure(Muggle('Audio is not allowed.'));
 		// pretend it's a PNG for the next steps
 		var image = self.image;
 		image.video = image.path;
 		image.path = info.still_path;
 		image.ext = '.png';
-		if (info.has_audio)
+		image.media_ext = info.ext;
+		image.media_kind = info.kind;
+		if (info.kind == 'video' && info.has_audio)
 			image.audio = true;
 		if (info.length)
 			image.length = info.length;
-		if (info.type)
-			image.videofile = info.type;
-
+		if (info.title)
+			image.title = info.title;
+		if (info.artist)
+			image.artist = info.artist;
+		if (info.hash)
+			image.content_hash = info.hash;
 		self.verify_image();
 	});
 };
@@ -490,51 +405,51 @@ IU.verify_image = function () {
 		dims: identify.bind(null, this.tagged_path),
 	};
 	if (image.ext == '.png' && !image.video)
-		checks.apng = this.detectAPNG.bind(this, image.path);
-	
+		checks.apng = detect_apng.bind(null, image.path);
+
 	var self = this;
 	async.parallel(checks, function (err, rs) {
-		if (err)
-			return self.failure(Muggle('Bad image.'));
+		if (err) {
+			return self.failure(err instanceof Muggle ? err
+					: Muggle('Bad image.', err));
+		}
 		image.size = rs.stat.size;
 		image.dims = [rs.dims.width, rs.dims.height];
-		if (rs.apng !== undefined){
-			if (rs.apng < 0)
-				return self.failure(Muggle('Not PNG or APNG.'));
-			if (rs.apng)
-				image.apng = 1;
-		}
+		if (rs.apng)
+			image.apng = 1;
 		self.verified();
 	});
 };
 
-IU.detectAPNG = function (path, cb) {
-	const stream = fs.createReadStream(path);
-
-	stream.once('err', err => {
-		winston.error(err);
-		stream.close();
-		this.failure(Muggle(err));
-	})
-	const detector = new findapng.apngDetector();
-	let done;
-	stream.on('data', function(data) {
-		if (done) 
+function detect_apng(path, cb) {
+	var stream = fs.createReadStream(path);
+	var detector = new findapng.apngDetector();
+	var done = false;
+	function finish(err, isAPNG) {
+		if (done)
 			return;
-		const result = detector.Detect(data),
-			isAPNG = result === 1;
-		if (isAPNG || result === 2) {
-				done = true;
-				cb(null, isAPNG);
-		}
+		done = true;
+		stream.destroy();
+		cb(err, isAPNG);
+	}
+	stream.once('error', finish);
+	stream.on('data', function (data) {
+		// 0: undecided so far, 1: APNG, 2: plain PNG
+		var result = detector.Detect(data);
+		if (result)
+			finish(null, result === 1);
 	});
-};
+	stream.once('end', function () {
+		finish(null, false);
+	});
+}
 
 IU.verified = function () {
 	if (this.failed)
 		return;
-	var desc = this.image.video ? 'Video' : 'Image';
-	var w = this.image.dims[0], h = this.image.dims[1];
+	var image = this.image;
+	var desc = {video: 'Video', audio: 'Audio'}[image.media_kind] || 'Image';
+	var w = image.dims[0], h = image.dims[1];
 	if (!w || !h)
 		return this.failure(Muggle('Bad image dimensions.'));
 	if (config.IMAGE_PIXELS_MAX && w * h > config.IMAGE_PIXELS_MAX)
@@ -547,10 +462,10 @@ IU.verified = function () {
 		return this.failure(Muggle(desc+' is too tall.'));
 
 	var self = this;
-	perceptual_hash(this.tagged_path, this.image, function (err, hash) {
+	this.dedup_hash(function (err, hash) {
 		if (err)
 			return self.failure(err);
-		self.image.hash = hash;
+		image.hash = hash;
 		self.db.check_duplicate(hash, function (err) {
 			if (err)
 				return self.failure(err);
@@ -558,6 +473,51 @@ IU.verified = function () {
 		});
 	});
 };
+
+// Hash for duplicate detection. Perceptual wherever there is a picture
+// that represents the content, exact otherwise.
+IU.dedup_hash = function (callback) {
+	var image = this.image;
+	if (image.content_hash)
+		return callback(null, image.content_hash);
+	perceptual_hash(this.tagged_path, image, function (err, hash) {
+		if (err)
+			return callback(err);
+		// A blank still (fade-in, black intro) would make unrelated videos
+		// "duplicates" of each other. Tell those apart by file contents.
+		if (image.video && is_flat_hash(hash))
+			return file_hash(image.video, callback);
+		callback(null, hash);
+	});
+};
+
+// Hashes are 256 bits as unpadded base64, to suit imager/compare.cpp
+function hex_to_hash(hex) {
+	return Buffer.from(hex, 'hex').toString('base64').replace(/=+$/, '');
+}
+
+function is_flat_hash(hash) {
+	var buf = Buffer.from(hash, 'base64');
+	var set = 0;
+	for (var i = 0; i < buf.length; i++)
+		for (var b = buf[i]; b; b >>= 1)
+			set += b & 1;
+	return set <= 4 || set >= buf.length * 8 - 4;
+}
+
+function file_hash(file, callback) {
+	var sum = crypto.createHash('sha256');
+	var stream = fs.createReadStream(file);
+	stream.on('data', function (d) {
+		sum.update(d);
+	});
+	stream.once('error', function (err) {
+		callback(Muggle('Hashing error.', err));
+	});
+	stream.once('end', function () {
+		callback(null, hex_to_hash(sum.digest('hex')));
+	});
+}
 
 IU.fill_in_specs = function (specs, kind) {
 	specs.src = this.tagged_path;
@@ -593,7 +553,8 @@ IU.exifdel = function () {
 };
 
 IU.sha1 = function(){
-	var f = fs.ReadStream(this.image.path);
+	// Of the upload itself, not of a video's still
+	var f = fs.createReadStream(this.image.video || this.image.path);
 	var sha1sum = crypto.createHash('sha1');
 	var self = this;
 	f.on('data', function(d){
@@ -660,7 +621,7 @@ IU.got_nails = function () {
 	if (image.video) {
 		// stop pretending this is just a still image
 		image.path = image.video;
-		image.ext = image.audiofile ? '.'+image.audiofile : '.'+image.videofile;
+		image.ext = image.media_ext;
 		delete image.video;
 	}
 
@@ -689,7 +650,18 @@ etc.which('convert', function (bin) { convertBin = bin; });
 if (config.DEL_EXIF)
 	etc.which('exiftool', function (bin) { exiftoolBin = bin; });
 if (config.WEBM || config.AUDIOFILES) {
-	etc.which('ffmpeg', function (bin) { ffmpegBin = bin; });
+	etc.which('ffmpeg', function (bin) {
+		ffmpegBin = bin;
+		// Additionally confine ffmpeg to local files, where it knows how
+		// to (FFmpeg 3.0+). Older builds reject the option outright.
+		child_process.execFile(bin, ['-hide_banner', '-h', 'full'],
+				{maxBuffer: 16 * 1024 * 1024}, function (err, stdout) {
+			if (/-protocol_whitelist\b/.test(stdout)) {
+				inputGuard = ['-protocol_whitelist', 'file']
+						.concat(inputGuard);
+			}
+		});
+	});
 	etc.which('ffprobe', function (bin) { ffprobeBin = bin; });
 }
 if (config.PNG_THUMBS)
@@ -751,7 +723,7 @@ function perceptual_hash(src, image, callback) {
 	var tmp = index.media_path('tmp',
 			'hash' + etc.random_id() + '.gray');
 	var args = [src + '[0]'];
-	if (image.dims.width > 1000 || image.dims.height > 1000)
+	if (image.dims[0] > 1000 || image.dims[1] > 1000)
 		args.push('-sample', '800x800');
 	// do you believe in magic?
 	args.push('-background', 'white', '-mosaic', '+matte',
@@ -763,7 +735,9 @@ function perceptual_hash(src, image, callback) {
 			'-scale', '16x16',
 			'-threshold', '50%',
 			'-depth', '1',
-			'r:'+tmp);
+			// Explicitly gray: the ambiguous r: breaks on AVIF with IM 7.
+			// Same bytes otherwise, the image being bilevel by now.
+			'gray:'+tmp);
 	convert(args, src, function(err) {
 		if (err)
 			return callback(Muggle('Hashing error.', err));
@@ -870,6 +844,9 @@ function image_files(image) {
 	var files = [];
 	if (image.path)
 		files.push(image.path);
+	// The original upload, while a still stands in for it
+	if (image.video)
+		files.push(image.video);
 	if (image.thumb_path)
 		files.push(image.thumb_path);
 	if (image.mid_path)
@@ -923,7 +900,7 @@ IU.record_image = function (tmps) {
 	var alloc = {image: view, tmps: tmps};
 	this.db.record_image_alloc(image_id, alloc, function (err) {
 		if (err)
-			return this.failure("Image storage failure.");
+			return self.failure(Muggle("Image storage failure.", err));
 		self.client_call('alloc', image_id);
 		self.db.disconnect();
 		self.respond(202, 'OK');

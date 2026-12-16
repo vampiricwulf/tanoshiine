@@ -29,7 +29,7 @@ Note: The git master branch contains the development version of the board. For m
 
 ### Optional dependencies for various features
 
-* ffmpeg 2.2+ for WebM support
+* ffmpeg 2.5+ (with ffprobe) for video and audio upload support
 * pngquant  2.3.1+ for PNG thumbnails
 * exiftool for stripping images of EXIF data
 

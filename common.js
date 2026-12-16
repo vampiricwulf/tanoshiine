@@ -647,6 +647,11 @@ OS.image_paths = function () {
 	return this._imgPaths;
 };
 
+// Extensions audio and video uploads get stored under.
+// Mirrors AUDIO_EXTS and VIDEO_EXTS in imager/formats.js
+var audio_ext_re = /\.(mp3|ogg|wav|flac|m4a)$/i;
+var video_ext_re = /\.(webm|mkv|mp4|mov|ogv)$/i;
+
 var audioIndicator = "\u266B"; // musical note
 var soundInformation = '\u24D8'; // circled information source
 
@@ -663,9 +668,9 @@ OS.gazou = function (info, toppu) {
 	else {
 		src = encodeURI(this.image_paths().src + info.src);
 		caption = [
-			(/\.(mp3|ogg|wav)/.test(info.src)?'Audio':
+			(audio_ext_re.test(info.src)?'Audio':
 			(this.sauceToggle?image_sauce_id(info.mid):
-			(/\.(webm|mp4)/.test(info.src)?'Video':'Image'))), ' ',
+			(video_ext_re.test(info.src)?'Video':'Image'))), ' ',
 			new_tab_link(src, (this.thumbStyle == 'hide') ? '[Show]' : info.src, 'imageSrc')
 		];
 	}
@@ -690,7 +695,7 @@ OS.gazou = function (info, toppu) {
 		safe('">'), soundInformation, safe('</abbr>'), ', '] : '',
 		info.length ? (info.length + ', ') : '',
 		readable_filesize(info.size),
-		/\.(mp3|ogg|wav)/.test(info.src) ? '' : [', ', dims],
+		audio_ext_re.test(info.src) ? '' : [', ', dims],
 		(info.apng ? ', APNG' : ''),
 		this.full ? [', ', chibi(info.imgnm, img.src)] : '',
 		safe(')</i></figcaption>'),
@@ -703,8 +708,8 @@ thumbStyles = ['small', 'sharp', 'large', 'hide'];
 OS.gazou_img = function (info, toppu, href) {
 	var src, thumb;
 	var imgPaths = this.image_paths();
-	var matchGIF = info.src ? /.gif$/.test(info.src) : false;
-	var matchSVG = info.src ? /.svg$/.test(info.src) : false;
+	var matchGIF = info.src ? /\.gif$/.test(info.src) : false;
+	var matchSVG = info.src ? /\.svg$/.test(info.src) : false;
 	if (!info.vint)
 		src = thumb = encodeURI(imgPaths.src + info.src);
 

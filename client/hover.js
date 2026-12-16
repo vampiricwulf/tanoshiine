@@ -157,9 +157,10 @@ var ImageHoverView = Backbone.View.extend({
 		if (!$target.is('img') || $target.hasClass('expanded'))
 			return this.fadeOut();
 		var src = $target.closest('a').attr('href'),
-			isWebm = /\.(webm|mp4)$/i.test(src);
+			isWebm = video_ext_re.test(src);
 		// Nothing to preview for PDF
-		if (/\.(pdf|mp3|ogg|wav)$/.test(src) || (isWebm && !options.get('webmHover')))
+		if (/\.pdf$/i.test(src) || audio_ext_re.test(src)
+				|| (isWebm && !options.get('webmHover')))
 			return this.fadeOut();
 		this.fadeIn($(isWebm ? '<video />' : '<img />', {
 			src: src,

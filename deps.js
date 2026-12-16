@@ -15,6 +15,7 @@ exports.SERVER_DEPS = [
 	'imager/config.js',
 	'imager/daemon.js',
 	'imager/db.js',
+	'imager/formats.js',
 	'imager/index.js',
 	'imager/jobs.js',
 	'report/config.js',

@@ -815,11 +815,17 @@ var ComposerView = Backbone.View.extend({
 	},
 
 	make_upload_form: function () {
-		var accepted = '.png,.jpg,.jpeg,.gif';
+		var accepted = '.png,.jpg,.jpeg,.jfif,.gif';
+		if (imagerConfig.WEBP)
+			accepted += ",.webp";
+		if (imagerConfig.JXL)
+			accepted += ",.jxl";
+		if (imagerConfig.AVIF)
+			accepted += ",.avif";
 		if (imagerConfig.WEBM)
-			accepted += ",.webm,.mp4";
+			accepted += ",.webm,.mkv,.mp4,.m4v,.mov,.ogv";
 		if (imagerConfig.AUDIOFILES)
-			accepted += ",.mp3,.ogg,.wav";
+			accepted += ",.mp3,.ogg,.oga,.opus,.wav,.flac,.m4a";
 		if (imagerConfig.SVG)
 			accepted += ",.svg";
 		if (imagerConfig.PDF)

@@ -103,7 +103,8 @@ var Hidamari = {
 		if (!img || fit == 'none')
 			return;
 		// Don't autoexpand webm or PDF with Expand All enabled
-		if (expand !== undefined && (/\.(mp4|webm|pdf|mp3|wav|ogg)/.test(img.ext)))
+		if (expand !== undefined && (img.ext == '.pdf' || video_ext_re.test(img.ext)
+				|| audio_ext_re.test(img.ext)))
 			return;
 		if  (expand != false)
 			expand = expand || this.model.get('imageExpanded') != true;
@@ -117,7 +118,7 @@ var Hidamari = {
 		// Open PDF in a new tab on click
 		if (img.ext == '.pdf')
 			return window.open(mediaURL + 'src/' + img.src, '_blank');
-		if (/\.(mp3|ogg|wav)/.test(img.ext))
+		if (audio_ext_re.test(img.ext))
 			return this.renderAudio();
 		var width = newWidth = img.dims[0];
 		var height = newHeight = img.dims[1];
@@ -160,7 +161,7 @@ var Hidamari = {
 
 	expandImage: function(width, height, ext, fullWidth){
 		var $fig = this.$el.children('figure'), tag;
-		if (ext == '.webm' || ext == '.mp4')
+		if (video_ext_re.test(ext))
 			tag = 'video';
 		else
 			tag = 'img';
@@ -173,7 +174,7 @@ var Hidamari = {
 			// Even wider
 			'class': 'expanded'+ (fullWidth ? ' fullWidth' : ''),
 		}));
-		if (vol && (ext == '.webm' || ext == '.mp4'))
+		if (vol && tag == 'video')
 			$fig.find('video')['0'].volume = vol;
 		this.model.set('imageExpanded', true);
 	},

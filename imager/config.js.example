@@ -36,13 +36,22 @@ module.exports = {
 	PNG_THUMBS: false,
 	// pngquant quality setting
 	PNG_THUMB_QUALITY: 10,
-	// Allow WebM video upload
+	// Allow WebP image upload
+	WEBP: true,
+	// Allow AVIF and JPEG XL image upload. These need an ImageMagick built with
+	// the heic and jxl delegates (see `identify -list format`). Note that few
+	// browsers can display JPEG XL as of yet.
+	AVIF: false,
+	JXL: false,
+	// Allow video upload: WebM, MKV, MP4, MOV and OGV. Files are identified
+	// by content and may carry any codec their container commonly holds.
+	// See imager/formats.js for the exact ranges.
 	WEBM: false,
-	// Allow upload of WebM video with sound
+	// Allow upload of video with sound
 	WEBM_AUDIO: false,
 	// Enable SVG upload
 	SVG: false,
-	// Enable MP3/OGG/WAV upload
+	// Enable MP3/OGG/WAV/FLAC/M4A upload
 	AUDIOFILES: false,
 	// Enable PDF upload
 	PDF: false,
