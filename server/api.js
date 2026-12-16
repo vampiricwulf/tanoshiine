@@ -17,7 +17,9 @@ var JSONHeaders = {
 };
 var r = global.redis;
 // On a different port for now. Will migrate everything to express some day
-app.listen(config.API_PORT);
+// Same interface as the main server, so that a reverse proxy can be the
+// only way in
+app.listen(config.API_PORT, config.LISTEN_HOST || undefined);
 
 app.use(function (req, res, next) {
 	var forward = req.headers['x-forwarded-for'],

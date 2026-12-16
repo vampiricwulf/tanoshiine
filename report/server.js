@@ -199,6 +199,9 @@ function validateCaptcha(captchouliID) {
 			"captchouli-id": captchouliID,
 		});
 		var options = {
+			// Spelled out: "localhost" may resolve to ::1, where captchouli
+			// does not listen when bound to 127.0.0.1
+			host: '127.0.0.1',
 			port: config.CAPTCHASERVER_PORT,
 			path: "/status",
 			method: "POST",
@@ -273,6 +276,7 @@ okyaku.dispatcher[common.REPORT_POST] = function (msg, client) {
 	});
 
 	var options = {
+		host: '127.0.0.1',
 		port: config.CAPTCHASERVER_PORT,
 		method: 'POST',
 		path: '/status',

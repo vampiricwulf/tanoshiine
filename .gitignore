@@ -38,3 +38,4 @@ www/vint
 # Live server config dropped in for editing; never commit
 /nginx.conf
 /nginx.conf.orig
+/_startup.sh
