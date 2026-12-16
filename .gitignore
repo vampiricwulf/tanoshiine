@@ -39,3 +39,7 @@ www/vint
 /nginx.conf
 /nginx.conf.orig
 /_startup.sh
+
+
+# Local notes about the live deployment, loaded by pi; never commit
+/.pi/APPEND_SYSTEM.md

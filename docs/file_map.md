@@ -37,6 +37,7 @@
 	* __daemon.js__			Recieves and processes images and video from clients
 	* __db.js__				Handles Redis image keys
 	* __findapng.*__		APNG detection node.js addon
+	* __formats.js__		Upload format tables, content sniffing and ffprobe result classification
 	* __ndex.js__			Handles various image-related structured information
 	* __jobs.js__			Image & Video processing scheduler
 	* __Makefile__			Compiles findapng.c
@@ -50,14 +51,16 @@
 	* __api.js__ 		JSON API webserver
 	* __caps.js__		Handles board access and moderation/administration rights
 	* __kill.js__		Reloads hot-reloadable resources
+	* __login.js__		Staff login, logout and account pages
 	* __msgcheck.js__	Validate objects recieved through websocket
 	* __okyaku.js__		Handles websocket connections
 	* __opt.js__		Handles various configuration options
-	* __persona.js__	Authenticates moderators/admins
+	* __persona.js__	Staff accounts, sessions and passkey storage
 	* __render.js__		Handles initial server-side render. All future rendering is done client-side
 	* __server.js__		Primary server module. Handles communication and passes requests to other modules
 	* __state.js__		Loads/reloads hot-reloadable configuration and expands templates
 	* __web.js__		HTTP web server
+	* __webauthn.js__	Passkey (WebAuthn) verification
 * __state/__
 	* __scripts.json__	Contains debugging samples of JS scipts, that are served to the client
 * __time/__
@@ -76,6 +79,7 @@
 	* __tripcode.cc__	Compiles into tripcode hash utility on build
 	* __wscript__		Builds node tripcode module
 * __upkeep/__
+	* __account.js__			Manages staff accounts
 	* __backup.js__				Amazon S3 backup script
 	* __backup.sh__				MEGA backup script
 	* __clean.js__				Deletes archived thread images

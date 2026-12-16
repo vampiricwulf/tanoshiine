@@ -36,6 +36,15 @@ npx gulp mod             # rebuild only the mod panel bundle
 npx gulp css             # rebuild only CSS from LESS
 make                     # recompile C++ native addons (tripcode, imager)
 make clean               # remove all build artifacts (state/, www/js/, www/css/)
+
+# staff accounts (run on the server, from the root directory)
+node upkeep/account.js list
+node upkeep/account.js add <name> <admin|mod>     # asks for a password; empty generates one
+node upkeep/account.js passwd <name>
+node upkeep/account.js role <name> <admin|mod>
+node upkeep/account.js logout <name>              # end all of their sessions
+node upkeep/account.js del <name>
+node upkeep/account.js import <htpasswd file> <admin|mod>   # keeps passwords
 ```
 
 There is no test suite or linter configured. `npm test` only runs a smoke test (spawns server, exits when PID file appears).
@@ -114,6 +123,8 @@ The extension lists are duplicated for the client, which has no module system: `
 
 `server/web.js` creates a raw `http.createServer` (not Express for the WebSocket path). Routes registered via `route()`/`add_resource()` helpers. SockJS is mounted for real-time connections. A separate JSON API server runs on `API_PORT` (default 8002) — see `server/api.js`.
 
+Both servers bind to `LISTEN_HOST`. Behind a reverse proxy this should be `127.0.0.1`: the app trusts the proxy for the client address (`TRUST_X_FORWARDED_FOR`), so a port reachable around the proxy lets clients forge it. Routes registered with `route_get` only answer GET, not HEAD. Captcha answers are validated against captchouli on `127.0.0.1:CAPTCHASERVER_PORT` (`report/server.js`).
+
 ### Auth
 
 Staff log in at `/login` with accounts stored in Redis (scrypt-hashed passwords), or with a passkey. nginx plays no part in authentication, and the login routes must never grant anything on a bare GET.
@@ -136,3 +147,7 @@ IP-based access control (bans, timeouts, suspensions) is managed in `server/caps
 ### Hot Reload
 
 Sending SIGHUP to the server process re-evaluates `hot.js` and triggers a gulp rebuild. `builder.js` (dev server) watches all dependency files and sends SIGHUP or restarts the server automatically. `server/kill.js` provides a programmatic way to send SIGHUP.
+
+## Local Notes
+
+Notes about the live deployment (server access, layout, deploy steps) are kept out of this public repository, in `.pi/APPEND_SYSTEM.md`. That file is git-ignored and loaded automatically by pi once the project is trusted. Put anything specific to a particular server there, not here.
