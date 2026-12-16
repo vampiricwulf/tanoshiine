@@ -866,11 +866,26 @@ var ComposerView = Backbone.View.extend({
 			return;
 		}
 		var extra = this.prep_upload();
+		var self = this;
+		var input = this.$imageInput[0];
+		this.notify_uploading();
+		// If the server has this very file, there is nothing to upload
+		claim_known_file(input.files && input.files[0], extra,
+					function (claimed) {
+			if (!claimed && postForm === self && still_uploading())
+				self.submit_upload_form(extra);
+		});
+	},
+
+	submit_upload_form: function (extra) {
 		for (var k in extra)
 			$('<input type=hidden>').attr('name', k).val(extra[k]
 					).appendTo(this.uploadForm);
 		this.uploadForm.prop('action', image_upload_url());
+		// A disabled file input would be left out of the form
+		this.$imageInput.prop('disabled', false);
 		this.uploadForm.submit();
+		this.$imageInput.prop('disabled', true);
 		this.$iframe.load(function (event) {
 			if (!postForm)
 				return;
@@ -896,7 +911,6 @@ var ComposerView = Backbone.View.extend({
 				}, 500);
 			}
 		});
-		this.notify_uploading();
 	},
 
 	on_toggle: function (event) {
@@ -986,9 +1000,107 @@ var ComposerView = Backbone.View.extend({
 	}
 });
 
-function image_upload_url() {
+function image_upload_url(what) {
 	var url = imagerConfig.UPLOAD_URL || '../upload/';
-	return url + '?id=' + CONN_ID
+	return url + (what || '') + '?id=' + CONN_ID
+}
+
+// Is the post form still waiting on the upload that was started?
+function still_uploading() {
+	if (!postForm)
+		return false;
+	var attrs = postForm.model.attributes;
+	return !!attrs.uploading && !attrs.cancelled;
+}
+
+/*
+ * Before uploading a file, try to claim it: if the server has that very file
+ * already and we can prove we have it too, the post is made from the
+ * server's copy with nothing uploaded: the image arrives the usual way, as
+ * an 'alloc' message. done(claimed); if not claimed, for whatever reason,
+ * the caller uploads as usual.
+ *
+ * The file is told by its SHA-256. The proof is the SHA-256 of a salt the
+ * server names followed by the file, which takes the file to work out.
+ */
+function claim_known_file(file, extra, done) {
+	var subtle = window.crypto && crypto.subtle;
+	if (imagerConfig.REUSE_DUPLICATES === false || !file || !subtle
+			|| !window.FileReader || !window.Promise || !window.Uint8Array)
+		return done(false);
+	var finished = false, claiming = false;
+	function finish(claimed) {
+		if (finished)
+			return;
+		finished = true;
+		clearTimeout(timer);
+		done(!!claimed);
+	}
+	// Not worth holding the upload up for. (Once the claim is sent it is
+	// waited for: giving up then could end in two images for one post.)
+	var timer = setTimeout(function () {
+		if (!claiming)
+			finish(false);
+	}, 5000);
+
+	function hex(buffer) {
+		var bytes = new Uint8Array(buffer), out = '';
+		for (var i = 0; i < bytes.length; i++)
+			out += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
+		return out;
+	}
+	function ask(what, body) {
+		return new Promise(function (resolve, reject) {
+			var xhr = new XMLHttpRequest();
+			xhr.open('POST', image_upload_url(what));
+			// Plain text spares a separate upload server the preflight
+			xhr.setRequestHeader('Content-Type', 'text/plain');
+			xhr.onload = function () {
+				try {
+					resolve(JSON.parse(xhr.responseText));
+				}
+				catch (e) {
+					reject(e);
+				}
+			};
+			xhr.onerror = reject;
+			xhr.send(JSON.stringify(body));
+		});
+	}
+
+	var reader = new FileReader();
+	reader.onerror = function () {
+		finish(false);
+	};
+	reader.onload = function () {
+		var bytes = new Uint8Array(reader.result);
+		var sha;
+		subtle.digest('SHA-256', bytes).then(function (digest) {
+			sha = hex(digest);
+			return ask('known', {sha: sha});
+		}).then(function (answer) {
+			// A salt comes back whether or not the server has the file
+			if (finished || !/^[0-9a-f]{32}$/.test(answer.salt))
+				return false;
+			var salted = new Uint8Array(16 + bytes.length);
+			for (var i = 0; i < 16; i++)
+				salted[i] = parseInt(answer.salt.substr(i * 2, 2), 16);
+			salted.set(bytes, 16);
+			return subtle.digest('SHA-256', salted).then(function (proof) {
+				if (finished || !still_uploading())
+					return false;
+				claiming = true;
+				return ask('claim', {sha: sha, proof: hex(proof),
+					name: file.name, op: extra.op,
+					spoiler: extra.spoiler}).then(function (answer) {
+					return answer.ok;
+				});
+			});
+		}).then(finish, function () {
+			finish(false);
+		});
+	};
+	reader.readAsArrayBuffer(file);
 }
 
 dispatcher[DEF.IMAGE_STATUS] = function (msg) {

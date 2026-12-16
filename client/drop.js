@@ -33,18 +33,22 @@
 		}
 
 		var extra = postForm.prep_upload();
-		var fd = new FormData();
-		fd.append('image', files[0]);
-		for (var k in extra)
-			fd.append(k, extra[k]);
-		/* Can't seem to jQuery this shit */
-		var xhr = new XMLHttpRequest();
-		xhr.open('POST', image_upload_url());
-		xhr.setRequestHeader('Accept', 'application/json');
-		xhr.onreadystatechange = upload_shita;
-		xhr.send(fd);
-
 		postForm.notify_uploading();
+		// If the server has this very file, there is nothing to upload
+		claim_known_file(files[0], extra, function (claimed) {
+			if (claimed || !still_uploading())
+				return;
+			var fd = new FormData();
+			fd.append('image', files[0]);
+			for (var k in extra)
+				fd.append(k, extra[k]);
+			/* Can't seem to jQuery this shit */
+			var xhr = new XMLHttpRequest();
+			xhr.open('POST', image_upload_url());
+			xhr.setRequestHeader('Accept', 'application/json');
+			xhr.onreadystatechange = upload_shita;
+			xhr.send(fd);
+		});
 	}
 
 	function upload_shita() {

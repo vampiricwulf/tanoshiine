@@ -1,4 +1,5 @@
-var async = require('async'),
+var _ = require('underscore'),
+    async = require('async'),
     config = require('./config'),
     child_process = require('child_process'),
     db = require('./db'),
@@ -101,28 +102,100 @@ function validate_alloc(alloc) {
 }
 
 
+// The post numbered `owner` stops using the file. cb(err, unused): whether
+// no post uses it any more.
+function release_file(dir, name, owner, cb) {
+	var onegai = new db.Onegai;
+	onegai.release_file(dir, name, owner, function (err, unused) {
+		onegai.disconnect();
+		cb(err, unused);
+	});
+}
+exports.release_file = release_file;
+
+// cb(err, numbers of the posts using the file)
+exports.file_users = function (dir, name, cb) {
+	var onegai = new db.Onegai;
+	onegai.file_users(dir, name, function (err, users) {
+		onegai.disconnect();
+		cb(err, users || []);
+	});
+};
+
+// A post's image goes to the graveyard. Files other posts still use stay
+// where they are, and the graveyard gets a copy.
+// info: {num, src, thumb, mid}
 hooks.hook("buryImage", function (info, callback) {
 	if (!info.src)
 		return callback(null);
 	/* Just in case */
 	var m = /^\d+\w*\.\w+$/;
-	if (!info.src.match(m))
+	var files = [];
+	var bad = ['src', 'thumb', 'mid'].some(function (dir) {
+		if (!info[dir])
+			return false;
+		files.push({dir: dir, name: info[dir]});
+		return !info[dir].match(m);
+	});
+	if (bad)
 		return callback(etc.Muggle('Invalid image.'));
-	var mvs = [mv.bind(null, 'src', info.src)];
-	function try_thumb(path, t) {
-		if (!t)
-			return;
-		if (!t.match(m))
-			return callback(etc.Muggle('Invalid thumbnail.'));
-		mvs.push(mv.bind(null, path, t));
-	}
-	try_thumb('thumb', info.thumb);
-	try_thumb('mid', info.mid);
-	async.parallel(mvs, callback);
-	function mv(p, nm, cb) {
-		etc.movex(media_path(p, nm), dead_path(p, nm), cb);
-	}
+	async.each(files, function (file, cb) {
+		release_file(file.dir, file.name, info.num, function (err, unused) {
+			if (err)
+				return cb(err);
+			var live = media_path(file.dir, file.name);
+			var dead = dead_path(file.dir, file.name);
+			if (!unused)
+				return etc.cpx(live, dead, cb);
+			// Moving does not overwrite either. If the graveyard has a
+			// copy from an earlier burial, ours is left behind: remove it.
+			etc.movex(live, dead, function (err) {
+				if (err)
+					return cb(err);
+				fs.unlink(live, function (err) {
+					cb(err && err.code != 'ENOENT' ? err : null);
+				});
+			});
+		});
+	}, callback);
 });
+
+// Deletes a post's image files for good, bar those other posts still use.
+// image: {num, src, thumb, mid}, num being the post's. Never fails; problems
+// are logged.
+// callback(null, {files, bytes}): what was actually deleted
+exports.discard_image = function (image, callback) {
+	var gone = {files: 0, bytes: 0};
+	var files = [];
+	['src', 'thumb', 'mid'].forEach(function (dir) {
+		if (image[dir])
+			files.push({dir: dir, name: image[dir]});
+	});
+	async.each(files, function (file, cb) {
+		release_file(file.dir, file.name, image.num, function (err, unused) {
+			if (err || !unused) {
+				if (err)
+					winston.error(err);
+				return cb(null);
+			}
+			var victim = media_path(file.dir, file.name);
+			fs.stat(victim, function (err, stat) {
+				fs.unlink(victim, function (err) {
+					if (err && err.code != 'ENOENT')
+						winston.error(err);
+					else if (!err) {
+						gone.files++;
+						gone.bytes += stat ? stat.size : 0;
+					}
+					cb(null);
+				});
+			});
+		});
+	}, function () {
+		if (callback)
+			callback(null, gone);
+	});
+};
 
 function is_image(image) {
 	return image && (image.src || image.vint);
@@ -191,17 +264,67 @@ exports.obtain_image_alloc = function (id, cb) {
 	});
 };
 
+// An uploaded image becomes part of the post numbered alloc.owner. Its files
+// are marked as used by it before they are put in place: files it shares with other posts must not be
+// cleared away in between by one of those being deleted. (Copying does not
+// overwrite, so for files already in place it is a no-op, and it puts one
+// back that did get cleared away.)
 exports.commit_image_alloc = function (alloc, cb) {
-	publish(alloc, function (err) {
+	var o = new db.Onegai;
+	function done(err) {
+		o.disconnect();
+		cb(err);
+	}
+	// Without a post to name, the files are kept for good rather than risked
+	var owner = alloc.owner || 'alloc:' + alloc.id;
+	function undo(cb) {
+		exports.discard_image(_.extend({num: owner}, alloc.image), cb);
+	}
+	o.retain_files(alloc.image, owner, function (err) {
 		if (err)
-			return cb(err);
-
-		var o = new db.Onegai;
-		o.commit_image_alloc(alloc, function (err) {
-			o.disconnect();
-			cb(err);
+			return done(err);
+		publish(alloc, function (err) {
+			if (err) {
+				// Not used after all
+				return undo(function () {
+					done(err);
+				});
+			}
+			check_published(alloc, function (err) {
+				if (!err)
+					return finish();
+				undo(function () {
+					done(err);
+				});
+			});
 		});
 	});
+
+	function finish() {
+		o.commit_image_alloc(alloc, function (err) {
+			if (err || !alloc.store)
+				return done(err);
+			// From here on, identical uploads can share these files
+			o.remember_stored(alloc.store, function (err) {
+				if (err)
+					winston.warn('Stored file index: ' + err);
+				done(null);
+			});
+		});
+	}
 };
+
+// A post that reuses stored files has only the upload itself to fall back on.
+// Should a thumbnail have been cleared away since (its last other post was
+// deleted in the seconds between upload and post), better to have the
+// poster upload again than to make a post with a broken image.
+function check_published(alloc, cb) {
+	var image = alloc.image;
+	var missing = ['src', 'thumb', 'mid'].filter(function (dir) {
+		return image[dir] && !fs.existsSync(media_path(dir, image[dir]));
+	});
+	cb(missing.length
+		? etc.Muggle('Image was lost. Please upload it again.') : null);
+}
 
 var is_standalone = exports.is_standalone = db.is_standalone;

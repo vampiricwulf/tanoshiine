@@ -1,4 +1,5 @@
-var async = require('async'),
+var _ = require('underscore'),
+	async = require('async'),
 	config = require('./config'),
 	crypto = require('crypto'),
 	child_process = require('child_process'),
@@ -19,6 +20,9 @@ var async = require('async'),
 var ACCEPTED_EXTS = formats.accepted_exts(config);
 
 function new_upload(req, resp) {
+	var m = /\/(known|claim)$/.exec(urlParse(req.url).pathname);
+	if (m)
+		return known_upload(m[1], req, resp);
 	var upload = new ImageUpload;
 	upload.handle_request(req, resp);
 }
@@ -158,7 +162,325 @@ IU.parse_form = function (err, fields, files) {
 	this.db.track_temporary(this.image.path, function (err) {
 		if (err)
 			winston.warn("Temp tracking error: " + err);
-		self.process();
+		self.identify_upload();
+	});
+};
+
+/*
+ * REUSING STORED FILES
+ *
+ * An upload identical, byte for byte, to a file we already store is not
+ * stored again; the post refers to the existing files. See imager/db.js.
+ * Thumbnails come in two sizes (replies and OPs), each made the first time
+ * it is needed.
+ */
+
+var REUSE = config.REUSE_DUPLICATES !== false;
+
+// Hex digests of a file, in one pass. cb(err, {algorithm: digest})
+function file_digests(file, algorithms, callback) {
+	var sums = algorithms.map(function (name) {
+		return crypto.createHash(name);
+	});
+	var stream = fs.createReadStream(file);
+	stream.on('data', function (d) {
+		sums.forEach(function (sum) {
+			sum.update(d);
+		});
+	});
+	stream.once('error', callback);
+	stream.once('end', function () {
+		var digests = {};
+		algorithms.forEach(function (name, i) {
+			digests[name] = sums[i].digest('hex');
+		});
+		callback(null, digests);
+	});
+}
+
+function variant(pinky) {
+	return pinky ? 'p' : 't';
+}
+
+// Are all of these files (still) there? cb(yes)
+function all_exist(files, cb) {
+	async.every(files, function (file, cb) {
+		fs.access(file, function (err) {
+			cb(null, !err);
+		});
+	}, function (err, yes) {
+		cb(!err && yes);
+	});
+}
+
+// Which of a stored file's parts can a post of this kind use as they are?
+// cb({src: bool, thumbs: bool})
+function usable_parts(record, pinky, cb) {
+	var v = variant(pinky);
+	all_exist([index.media_path('src', record.src)], function (src) {
+		if (!src || !record['has_' + v])
+			return cb({src: src, thumbs: false});
+		var thumbs = [];
+		if (record['thumb_' + v])
+			thumbs.push(index.media_path('thumb', record['thumb_' + v]));
+		if (record['mid_' + v])
+			thumbs.push(index.media_path('mid', record['mid_' + v]));
+		all_exist(thumbs, function (yes) {
+			cb({src: true, thumbs: yes});
+		});
+	});
+}
+
+function thumbs_from_record(image, record, pinky) {
+	var v = variant(pinky);
+	image.dims = image.dims.slice(0, 2);
+	delete image.thumb;
+	delete image.mid;
+	if (record['thumb_' + v]) {
+		image.thumb = record['thumb_' + v];
+		image.dims.push(parseInt(record['tw_' + v], 10),
+				parseInt(record['th_' + v], 10));
+	}
+	if (record['mid_' + v])
+		image.mid = record['mid_' + v];
+}
+
+// What a post needs to know of the image, from the stored file's record
+function image_from_record(record, pinky) {
+	var image = {
+		src: record.src,
+		ext: record.ext,
+		size: parseInt(record.size, 10),
+		dims: [parseInt(record.w, 10), parseInt(record.h, 10)],
+		MD5: record.MD5,
+		SHA1: record.SHA1,
+		hash: record.hash,
+	};
+	['apng', 'anim'].forEach(function (flag) {
+		if (record[flag])
+			image[flag] = 1;
+	});
+	if (record.audio)
+		image.audio = true;
+	['length', 'artist', 'title'].forEach(function (key) {
+		if (record[key])
+			image[key] = record[key];
+	});
+	thumbs_from_record(image, record, pinky);
+	return image;
+}
+
+// The record to keep (or add to) for an image that is about to be stored
+function record_fields(image, pinky) {
+	var v = variant(pinky);
+	var fields = {
+		src: image.src,
+		ext: image.ext,
+		size: image.size,
+		w: image.dims[0],
+		h: image.dims[1],
+		MD5: image.MD5,
+		SHA1: image.SHA1,
+		hash: image.hash,
+	};
+	['apng', 'anim', 'audio', 'length', 'artist', 'title']
+			.forEach(function (key) {
+		if (image[key])
+			fields[key] = image[key] === true ? 1 : image[key];
+	});
+	fields['has_' + v] = 1;
+	if (image.thumb) {
+		fields['thumb_' + v] = image.thumb;
+		fields['tw_' + v] = image.dims[2];
+		fields['th_' + v] = image.dims[3];
+	}
+	if (image.mid)
+		fields['mid_' + v] = image.mid;
+	return fields;
+}
+
+// The SHA-256 of an upload, and of a random salt followed by it. Whoever can
+// name the second, given the salt, has the file. cb(err, {sha, salt, proof})
+function upload_digests(file, callback) {
+	var salt = crypto.randomBytes(16);
+	var plain = crypto.createHash('sha256');
+	var salted = crypto.createHash('sha256').update(salt);
+	var stream = fs.createReadStream(file);
+	stream.on('data', function (d) {
+		plain.update(d);
+		salted.update(d);
+	});
+	stream.once('error', callback);
+	stream.once('end', function () {
+		callback(null, {sha: plain.digest('hex'), salt: salt.toString('hex'),
+			proof: salted.digest('hex')});
+	});
+}
+
+IU.identify_upload = function () {
+	var self = this;
+	if (!REUSE)
+		return this.process();
+	// Now, while the file is as it was sent: stripping metadata changes it
+	upload_digests(this.image.path, function (err, digests) {
+		if (err)
+			return self.failure(Muggle('Upload went missing.', err));
+		self.uploadSha = digests.sha;
+		self.uploadProof = digests;
+		self.db.find_upload(self.uploadSha, function (err, record) {
+			if (err)
+				winston.warn('Stored file lookup: ' + err);
+			if (!record)
+				return self.process();
+			self.reuse(record);
+		});
+	});
+};
+
+/*
+ * SPARING THE UPLOAD
+ *
+ * A browser can ask before uploading: it sends the SHA-256 of the file
+ * (/upload/known). If we have stored that very upload before, it gets the
+ * salt kept with it, and claims the file by answering with the SHA-256 of
+ * salt + file (/upload/claim), which it can only work out by having the file.
+ * That stands for the upload, and the post is made from what is stored.
+ * Knowing a file's hash alone gets nobody a post with it. Nor does it tell
+ * whether we have the file: for one we do not have, /upload/known answers
+ * with a made-up salt, always the same for the same hash, and the claim
+ * simply fails.
+ * Any answer but a successful claim means: upload as usual.
+ */
+
+var HEX_SHA256 = /^[0-9a-f]{64}$/;
+
+// Keys the made-up salts. Lasting, or a restart would give them away.
+var SALT_KEY = (function () {
+	try {
+		var secret = require('../config').SECURE_SALT;
+		if (secret)
+			return 'upload salts:' + secret;
+	}
+	catch (e) {}
+	return crypto.randomBytes(32);
+})();
+
+function made_up_salt(sha) {
+	return crypto.createHmac('sha256', SALT_KEY).update(sha).digest('hex')
+		.slice(0, 32);
+}
+
+function known_upload(what, req, resp) {
+	function reply(obj) {
+		resp.writeHead(200, {
+			'Content-Type': 'application/json',
+			'Cache-Control': 'no-store',
+			'Access-Control-Allow-Origin': config.MAIN_SERVER_ORIGIN,
+		});
+		resp.end(JSON.stringify(obj));
+	}
+	var no = {ok: false};
+	if (req.method.toLowerCase() != 'post' || !REUSE)
+		return reply(no);
+	var chunks = [], size = 0;
+	req.on('data', function (chunk) {
+		size += chunk.length;
+		if (size <= 4096)
+			chunks.push(chunk);
+	});
+	req.on('error', function () {});
+	req.on('end', function () {
+		var body;
+		try {
+			body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+		}
+		catch (e) {}
+		if (size > 4096 || !body || !HEX_SHA256.test(body.sha))
+			return reply(no);
+		var db = new imagerDb.Onegai;
+		db.find_upload(body.sha, function (err, record, upload) {
+			db.disconnect();
+			var have = !err && record && upload.salt && upload.proof;
+			if (what == 'known') {
+				return reply({salt: have ? upload.salt
+					: made_up_salt(body.sha)});
+			}
+			if (!have)
+				return reply(no);
+			var given = Buffer.from(String(body.proof)),
+			    wanted = Buffer.from(upload.proof);
+			if (given.length != wanted.length
+					|| !crypto.timingSafeEqual(given, wanted))
+				return reply(no);
+			var query = req.query || urlParse(req.url, true).query;
+			var claim = new ImageUpload(parseInt(query.id, 10));
+			claim.claim(record, body, function (ok) {
+				reply({ok: ok});
+			});
+		});
+	});
+}
+
+// Makes the image for a post from a stored file alone. cb(ok): if not, the
+// file has to be uploaded after all (say for thumbnails yet to be made).
+IU.claim = function (record, body, cb) {
+	var self = this;
+	if (!this.client_id || this.client_id < 1)
+		return cb(false);
+	var filename = String(body.name || '');
+	var spoiler = parseInt(body.spoiler, 10) || 0;
+	if (ACCEPTED_EXTS.indexOf(formats.normalize_ext(
+				path.extname(filename))) < 0
+			|| ACCEPTED_EXTS.indexOf(record.ext) < 0
+			|| (record.audio && !config.WEBM_AUDIO)
+			|| (spoiler && config.SPOILER_IMAGES.indexOf(spoiler) < 0))
+		return cb(false);
+	this.pinky = !!parseInt(body.op, 10);
+	usable_parts(record, this.pinky, function (parts) {
+		if (!parts.src || !parts.thumbs)
+			return cb(false);
+		self.image = image_from_record(record, self.pinky);
+		self.image.imgnm = filename.substr(0, 256);
+		if (spoiler)
+			self.image.spoiler = spoiler;
+		self.reused = 'all';
+		self.on_recorded = cb.bind(null, true);
+		self.on_failed = cb.bind(null, false);
+		// There is no upload to stand in for the stored file. Should that
+		// be cleared away before the post is made, the post is refused.
+		self.record_image({});
+	});
+};
+
+// We have stored this very upload before
+IU.reuse = function (record) {
+	var self = this;
+	var image = this.image;
+	// Leave refusing what is not (or no longer) allowed to the usual path
+	var filename = image.filename || image.name || '';
+	var uploadExt = formats.normalize_ext(path.extname(filename));
+	if (ACCEPTED_EXTS.indexOf(uploadExt) < 0
+			|| ACCEPTED_EXTS.indexOf(record.ext) < 0
+			|| (record.audio && !config.WEBM_AUDIO))
+		return this.process();
+	usable_parts(record, this.pinky, function (parts) {
+		if (self.failed)
+			return;
+		// Gone: the record is stale, and this is a new file again
+		if (!parts.src)
+			return self.process();
+		// Known to be fine and to be no look-alike of something else.
+		// It still has to be thumbnailed for this kind of post.
+		self.known = record;
+		if (!parts.thumbs)
+			return self.process();
+		// Nothing left to do at all
+		image.imgnm = filename.substr(0, 256);
+		_.extend(image, image_from_record(record, self.pinky));
+		self.reused = 'all';
+		// The upload goes along as a stand-in, should the stored file
+		// be cleared away before the post is made
+		self.record_image({src: path.basename(image.path)});
 	});
 };
 
@@ -468,6 +790,11 @@ IU.verified = function () {
 		return this.failure(Muggle(desc+' is too tall.'));
 
 	var self = this;
+	// The very file of an earlier post is no look-alike to refuse
+	if (this.known) {
+		image.hash = this.known.hash;
+		return this.exifdel();
+	}
 	this.dedup_hash(function (err, hash) {
 		if (err)
 			return self.failure(err);
@@ -568,18 +895,15 @@ IU.exifdel = function () {
 };
 
 IU.sha1 = function(){
-	// Of the upload itself, not of a video's still
-	var f = fs.createReadStream(this.image.video || this.image.path);
-	var sha1sum = crypto.createHash('sha1');
+	// Of the upload itself, not of a video's still. By now it is what will
+	// be stored: metadata, if it is to go, has been stripped.
 	var self = this;
-	f.on('data', function(d){
-		sha1sum.update(d);
-	});
-	f.on('error', function(err){
-		self.failure(Muggle('SHA1 hashing error: ' + err));
-	});
-	f.on('end', function(){
-		self.image.SHA1 = sha1sum.digest('hex');
+	file_digests(this.image.video || this.image.path, ['sha1', 'sha256'],
+				function (err, digests) {
+		if (err)
+			return self.failure(Muggle('SHA1 hashing error: ' + err));
+		self.image.SHA1 = digests.sha1;
+		self.storedSha = digests.sha256;
 		self.deduped();
 	});
 };
@@ -640,21 +964,48 @@ IU.got_nails = function () {
 		delete image.video;
 	}
 
-	var time = Date.now();
-	image.src = time + image.ext;
-	var base = path.basename;
-	var tmps = {src: base(image.path)};
+	var self = this;
+	var pinky = this.pinky;
+	// Does what we are about to store exist already? Not always known from
+	// the upload: two that differ in metadata only end up the same.
+	this.find_stored(function (record, parts) {
+		var time = Date.now();
+		var base = path.basename;
+		// If stored, the upload goes along just as a stand-in
+		var tmps = {src: base(image.path)};
+		image.src = parts.src ? record.src : time + image.ext;
+		if (parts.thumbs)
+			thumbs_from_record(image, record, pinky);
+		else {
+			if (image.thumb_path) {
+				image.thumb = time + '.jpg';
+				tmps.thumb = base(image.thumb_path);
+			}
+			if (image.mid_path) {
+				image.mid = time + '.jpg';
+				tmps.mid = base(image.mid_path);
+			}
+		}
+		self.reused = parts.thumbs ? 'all' : parts.src ? 'src' : null;
+		self.record_image(tmps);
+	});
+};
 
-	if (image.thumb_path) {
-		image.thumb = time + '.jpg';
-		tmps.thumb = base(image.thumb_path);
-	}
-	if (image.mid_path) {
-		image.mid = time + '.jpg';
-		tmps.mid = base(image.mid_path);
-	}
-
-	this.record_image(tmps);
+// cb(record|null, {src, thumbs}): what is stored of the file at hand
+IU.find_stored = function (cb) {
+	var none = {src: false, thumbs: false};
+	var pinky = this.pinky;
+	if (!REUSE || !this.storedSha)
+		return cb(null, none);
+	this.db.find_stored(this.storedSha, function (err, record) {
+		if (err)
+			winston.warn('Stored file lookup: ' + err);
+		if (!record)
+			return cb(null, none);
+		usable_parts(record, pinky, function (parts) {
+			cb(record, parts);
+		});
+	});
 };
 
 
@@ -890,6 +1241,8 @@ IU.failure = function (err) {
 		winston.error(err);
 
 	this.respond(500, err_desc);
+	if (this.on_failed)
+		return this.on_failed();
 	if (!this.failed) {
 		this.client_call('error', err_desc);
 		this.failed = true;
@@ -923,12 +1276,22 @@ IU.record_image = function (tmps) {
 	view.pinky = this.pinky;
 	var image_id = etc.random_id().toFixed();
 	var alloc = {image: view, tmps: tmps};
+	// What to remember of the stored file once the post is made: the file
+	// if it is new, this size of thumbnail if that is, or just that this
+	// upload leads to it. (Not known here if the upload itself was known.)
+	if (REUSE && this.storedSha) {
+		alloc.store = {sha: this.storedSha, upload: this.uploadSha,
+			salt: this.uploadProof.salt, proof: this.uploadProof.proof,
+			fields: record_fields(this.image, this.pinky)};
+	}
 	this.db.record_image_alloc(image_id, alloc, function (err) {
 		if (err)
 			return self.failure(Muggle("Image storage failure.", err));
 		self.client_call('alloc', image_id);
 		self.db.disconnect();
 		self.respond(202, 'OK');
+		if (self.on_recorded)
+			self.on_recorded();
 
 		if (index.is_standalone()) {
 			var where = view.src;

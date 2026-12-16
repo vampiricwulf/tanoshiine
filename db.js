@@ -621,6 +621,8 @@ Y.insert_post = function (msg, body, extra, callback) {
 		if (!msg.image)
 			return next(null);
 
+		// The files are marked as used by this post
+		extra.image_alloc.owner = num;
 		imager.commit_image_alloc(extra.image_alloc, next);
 	},
 	function (next) {
@@ -650,6 +652,9 @@ Y.insert_post = function (msg, body, extra, callback) {
 	function (err) {
 		if (err) {
 			delete OPs[num];
+			// The post was not made; it does not use its image either
+			if (msg.image && extra.image_alloc.owner)
+				imager.discard_image(_.extend({num: num}, msg.image));
 			return callback(err);
 		}
 		callback(null);
@@ -822,6 +827,7 @@ Y.remove_thread = function (op, callback) {
 Y.purge_thread = function(op, callback){
 	var r = this.connect();
 	var key = 'thread:' + op;
+	var postNums = [];
 	async.waterfall([
 		// Confirm thread can be deleted
 		function(next){
@@ -840,6 +846,7 @@ Y.purge_thread = function(op, callback){
 		},
 		// Read all thread's hashes
 		function(res, next){
+			postNums = res || [];
 			var m = r.multi();
 			m.hgetall(key);
 			if (res){
@@ -850,24 +857,15 @@ Y.purge_thread = function(op, callback){
 			m.exec(next);
 		},
 		function(res, next){
-			// Delete images
-			var to_delete = [];
-			var imp = imager.media_path;
+			// Delete images, bar files that other posts use as well.
+			// res: the thread's hash, then those of its posts, in order
 			var m = r.multi();
-			for (i = 0; i < res.length; i++){
-				if (res[i].src)
-					to_delete.push(imp('src', res[i].src));
-				if (res[i].thumb)
-					to_delete.push(imp('thumb', res[i].thumb));
-				if (res[i].mid)
-					to_delete.push(imp('mid', res[i].mid));
+			for (var i = 0; i < res.length; i++){
+				if (res[i] && res[i].src && !res[i].hideimg) {
+					res[i].num = i ? postNums[i - 1] : op;
+					imager.discard_image(res[i]);
+				}
 			}
-			to_delete.forEach(function(el){
-				fs.unlink(el, function(err){
-					if (err)
-						winston.error(err);
-				});
-			});
 			m.lrange(key + ':posts', 0, -1);
 			m.zrem('tag:' + res[0].tags + ':threads', op);
 			m.exec(next);
@@ -1034,6 +1032,46 @@ Y.remove_image = function (threads, num, callback) {
 	});
 };
 
+// Deletes the images of the given posts, and of every other post that uses
+// the same stored file. callback(err, numbers of all posts that lost theirs)
+Y.remove_images_everywhere = function (nums, callback) {
+	var r = this.connect();
+	var self = this;
+	var all = {};
+	tail.fE(nums, function (num, cb) {
+		num = parseInt(num, 10);
+		var op = OPs[num];
+		if (!op)
+			return cb(null);
+		all[num] = true;
+		var key = (op == num ? 'thread:' : 'post:') + num;
+		r.hget(key, 'src', function (err, src) {
+			if (err || !src)
+				return cb(err);
+			imager.file_users('src', src, function (err, users) {
+				if (err)
+					return cb(err);
+				users.forEach(function (user) {
+					user = parseInt(user, 10);
+					// Only posts that are still around
+					if (user && OPs[user])
+						all[user] = true;
+				});
+				cb(null);
+			});
+		});
+	}, function (err) {
+		if (err)
+			return callback(err);
+		var list = Object.keys(all).map(function (num) {
+			return parseInt(num, 10);
+		});
+		self.remove_images(list, function (err) {
+			callback(err, list);
+		});
+	});
+};
+
 Y.hide_image = function (key, callback) {
 	if (config.READ_ONLY)
 		return callback(Muggle("Read-only right now."));
@@ -1052,6 +1090,8 @@ Y.hide_image = function (key, callback) {
 			info[imgKeys[i]] = rs[i];
 		if (info.hideimg) /* already gone */
 			return callback(null);
+		// Whose files they are: 'post:123', 'thread:123' or 'dead:123'
+		info.num = parseInt(key.split(':')[1], 10);
 		hooks.trigger("buryImage", info, callback);
 	}
 };
@@ -1172,6 +1212,7 @@ Y.add_image = function (post, alloc, ip, callback) {
 		if (!exists)
 			return callback(Muggle("Post does not exist."));
 
+		alloc.owner = num;
 		imager.commit_image_alloc(alloc, function (err) {
 			if (err)
 				return callback(err);

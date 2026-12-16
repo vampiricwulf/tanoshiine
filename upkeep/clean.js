@@ -1,6 +1,7 @@
 /*
  * Deletes the original images (and "sharp" thumbnails) of archived posts,
- * leaving just one thumbnail each, stored in the 'vint' directory.
+ * leaving just one thumbnail each, stored in the 'vint' directory. Files that
+ * posts outside the archive use as well are left for those.
  * THIS CAN NOT BE UNDONE.
  *
  *   node upkeep/clean.js             do it
@@ -48,14 +49,8 @@ R.recycle_post = function (post, cb) {
 	var r = this.y.connect();
 	var image = post.image;
 	// What is kept: the thumbnail, or the image itself if it never got one
-	var keep = imager.media_path('src', image.src);
-	var toDelete = [];
-	if (image.thumb) {
-		toDelete.push(keep);
-		keep = imager.media_path('thumb', image.thumb);
-	}
-	if (image.mid)
-		toDelete.push(imager.media_path('mid', image.mid));
+	var keep = imager.media_path(image.thumb ? 'thumb' : 'src',
+			image.thumb || image.src);
 
 	function skip(why, err) {
 		stats[err ? 'failed' : 'skipped']++;
@@ -71,18 +66,24 @@ R.recycle_post = function (post, cb) {
 		}
 		var dest = MD5 + path.extname(keep);
 		var dest_path = imager.media_path('vint', dest);
-		var freed = file_sizes(toDelete);
 		if (DRY_RUN) {
+			// An estimate: files shared with other posts will stay
+			var freed = file_sizes(['src', 'thumb', 'mid'].filter(
+					function (dir) {
+				return image[dir];
+			}).map(function (dir) {
+				return imager.media_path(dir, image[dir]);
+			}));
 			stats.recycled++;
 			stats.deleted += freed.count;
 			stats.bytes += freed.bytes;
 			return cb(null, false);
 		}
-		// Does not overwrite. If the very same thumbnail is in the archive
-		// already, ours stays where it is and is deleted further down.
-		etc.movex(keep, dest_path, function (err) {
+		// A copy, never overwriting: the same thumbnail may be archived
+		// already, and other posts may still be using this one.
+		etc.cpx(keep, dest_path, function (err) {
 			if (err)
-				return skip('moving ' + keep, err);
+				return skip('archiving ' + keep, err);
 			var m = r.multi();
 			var key = post.op ? 'post:' + post.num
 					: 'thread:' + post.num;
@@ -91,28 +92,18 @@ R.recycle_post = function (post, cb) {
 			m.hdel(key, 'mid');
 			m.hset(key, 'vint', dest);
 			m.exec(function (err) {
-				if (err) {
-					// move it back
-					etc.movex(dest_path, keep, function (e) {
-						if (e)
-							winston.error(e);
-						skip('updating ' + key, err);
-					});
-					return;
-				}
-				// Only there still if an identical one was archived before
-				if (fs.existsSync(keep))
-					toDelete.push(keep);
-				toDelete.forEach(function (victim) {
-					fs.unlink(victim, function (err) {
-						if (err && err.code != 'ENOENT')
-							winston.error(err);
-					});
+				if (err)
+					return skip('updating ' + key, err);
+				// The post has let go of its files. Those that no other
+				// post uses are deleted.
+				var files = {num: post.num, src: image.src,
+					thumb: image.thumb, mid: image.mid};
+				imager.discard_image(files, function (err, gone) {
+					stats.recycled++;
+					stats.deleted += gone.files;
+					stats.bytes += gone.bytes;
+					cb(null, true);
 				});
-				stats.recycled++;
-				stats.deleted += freed.count;
-				stats.bytes += freed.bytes;
-				cb(null, true);
 			});
 		});
 	});

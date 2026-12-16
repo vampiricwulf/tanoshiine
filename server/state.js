@@ -111,6 +111,7 @@ var clientConfig = _.pick(config,
 	'BIRTHDAY'
 );
 var clientImager = _.pick(imager,
+	'REUSE_DUPLICATES',
 	'WEBM',
 	'WEBP',
 	'JXL',

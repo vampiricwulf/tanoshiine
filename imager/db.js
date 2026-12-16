@@ -120,6 +120,101 @@ O.check_duplicate = function (image, callback) {
 	});
 };
 
+/*
+ * STORED FILES
+ *
+ * Uploads identical to a file we already have are not stored again: the new
+ * post refers to the existing files. Identical means byte for byte, told by
+ * SHA-256, so there are no false matches.
+ *
+ *   imgfile:<sha256 of the stored file>   hash: what a post needs to show it.
+ *       src, ext, size, w, h, MD5, SHA1, hash, apng, anim, audio, length,
+ *       artist, title; and per thumbnail variant V ('p': reply, 't': OP)
+ *       has_V, thumb_V, mid_V, tw_V, th_V
+ *   imgup:<sha256 of the upload>          hash: sha (of what it was stored
+ *       as; they differ when metadata was stripped on the way in), and salt
+ *       and proof: the SHA-256 of salt + upload. A browser that can produce
+ *       the proof has the file, and is spared uploading it (see the daemon).
+ *   imgrefs:<dir>/<file name>             set: the numbers of the posts using
+ *       the file. A set, not a count, so that letting go of a file twice for
+ *       the same post (deletion paths overlap) can not take it away from
+ *       another. Files from before this was tracked have no set: the first
+ *       post to let go of one is taken to be its only user.
+ *
+ * Records are not removed when their files go; whoever reads one checks that
+ * the files are still there.
+ */
+
+// cb(err, record|null, sha256 of the stored file)
+O.find_stored = function (sha, cb) {
+	this.connect().hgetall('imgfile:' + sha, function (err, record) {
+		cb(err, err || !record || !record.src ? null : record, sha);
+	});
+};
+
+// cb(err, record|null, upload): upload being {sha, salt, proof}
+O.find_upload = function (uploadSha, cb) {
+	var self = this;
+	this.connect().hgetall('imgup:' + uploadSha, function (err, upload) {
+		if (err || !upload || !upload.sha)
+			return cb(err, null);
+		self.find_stored(upload.sha, function (err, record) {
+			cb(err, record, upload);
+		});
+	});
+};
+
+// store: {sha, upload, salt, proof, fields}, as put together by the upload
+// daemon
+O.remember_stored = function (store, cb) {
+	var m = this.connect().multi();
+	m.hmset('imgfile:' + store.sha, store.fields);
+	if (store.upload) {
+		var upload = {sha: store.sha};
+		if (store.salt && store.proof) {
+			upload.salt = store.salt;
+			upload.proof = store.proof;
+		}
+		m.hmset('imgup:' + store.upload, upload);
+	}
+	m.exec(cb);
+};
+
+// The numbers of the posts that use the file
+O.file_users = function (dir, name, cb) {
+	this.connect().smembers(refs_key(dir, name), cb);
+};
+
+function refs_key(dir, name) {
+	return 'imgrefs:' + dir + '/' + name;
+}
+
+// The post numbered `owner` uses the image's files
+O.retain_files = function (image, owner, cb) {
+	var m = this.connect().multi();
+	['src', 'thumb', 'mid'].forEach(function (dir) {
+		if (image[dir])
+			m.sadd(refs_key(dir, image[dir]), owner);
+	});
+	m.exec(cb);
+};
+
+// The post numbered `owner` no longer uses the file. cb(err, unused): true
+// if no post is left that does, and the file can go. Without an owner
+// nothing is let go of; it just says whether the file is in use.
+O.release_file = function (dir, name, owner, cb) {
+	var m = this.connect().multi();
+	var key = refs_key(dir, name);
+	if (owner)
+		m.srem(key, owner);
+	m.scard(key);
+	m.exec(function (err, rs) {
+		if (err)
+			return cb(err);
+		cb(null, rs[rs.length - 1] == 0);
+	});
+};
+
 O.record_image_alloc = function (id, alloc, callback) {
 	var r = this.connect();
 	r.setex('image:' + id, IMG_EXPIRY, JSON.stringify(alloc), callback);

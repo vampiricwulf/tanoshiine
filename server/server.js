@@ -233,7 +233,10 @@ function redirect_thread(cb, num, op, tag) {
 
 // unless imager.config.DAEMON, we deal with image uploads in-process.
 if (!imager.is_standalone()) {
-	web.route_post(/^\/upload\/$/, require('../imager/daemon').new_upload);
+	// Also /upload/known and /upload/claim, which spare browsers from
+	// uploading files we have
+	web.route_post(/^\/upload\/(known|claim)?$/,
+			require('../imager/daemon').new_upload);
 }
 
 web.resource(/^\/$/, function (req, cb) {
@@ -1022,6 +1025,21 @@ dispatcher[common.DELETE_IMAGES] = caps.mod_handler(function (nums, client) {
 			client.kotowaru(Muggle("Couldn't delete images.",err));
 		if(report) {
 			report.send_modlog(client.ident, "Delete Images", nums.join('\n'));
+		}
+	});
+});
+
+// As DELETE_IMAGES, and also from every other post using the same file
+dispatcher[common.DELETE_IMAGES_EVERYWHERE] = caps.mod_handler(
+			function (nums, client) {
+	if (!inactive_board_check(client))
+		return client.kotowaru(Muggle("Couldn't delete images."));
+	client.db.remove_images_everywhere(nums, function (err, all) {
+		if (err)
+			client.kotowaru(Muggle("Couldn't delete images.", err));
+		if (report) {
+			report.send_modlog(client.ident, "Delete Images Everywhere",
+					(all || nums).join('\n'));
 		}
 	});
 });

@@ -11,6 +11,8 @@ function show_toolbox() {
 	var specs = [
 		{name: 'Spoiler', kind: 7},
 		{name: 'Del Img', kind: 8},
+		// From every post that uses the same file
+		{name: 'Del Img All', kind: 47},
 		{name: 'Del Post', kind: 9},
 		{name: 'Lock', kind: 11},
 		{name: 'Mnemonics', kind: 'mnemonics'},
