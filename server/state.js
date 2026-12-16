@@ -108,7 +108,10 @@ var clientConfig = _.pick(config,
 	'IP_TAGGING',
 	'BOARDS',
 	'DEFAULT_BOARD',
-	'BIRTHDAY'
+	'BIRTHDAY',
+	// For showing in the navigation whether a curfew board is open
+	'CURFEW_BOARDS',
+	'CURFEW_HOURS'
 );
 var clientImager = _.pick(imager,
 	'REUSE_DUPLICATES',

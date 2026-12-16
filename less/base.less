@@ -423,6 +423,21 @@ body > #navTop {
  position: relative;
  z-index: 101;
 }
+// A board under curfew: is it open right now? (curfew/client.js)
+// Told by a mark and by fading, not by colour, so that it reads the same
+// in every theme.
+#navTop > a.curfewOpen::before {
+  content: "\25CF\00A0";
+}
+#navTop > a.curfewClosed {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+#navTop > a.curfewClosed::before {
+  content: "\25CB\00A0";
+  display: inline-block;
+  text-decoration: none;
+}
 #navTop > a::after{
   content: attr(data-value);
   position: relative;
