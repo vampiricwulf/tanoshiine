@@ -94,6 +94,13 @@ function read_body(req, cb) {
 	});
 }
 
+// The in-board staff panel (client/staff.js) talks JSON to the same
+// addresses the standalone pages post their forms to.
+function wants_json(req) {
+	return /^application\/json/i.test(
+			String(req.headers['content-type'] || ''));
+}
+
 var noCache = {
 	'Cache-Control': 'no-cache, no-store',
 	'Expires': 'Thu, 01 Jan 1970 00:00:00 GMT',
@@ -408,11 +415,16 @@ web.route_get(/^\/mod\/?$/, function (req, resp) {
 });
 
 web.route_post(/^\/login\/?$/, function (req, resp) {
+	var json = wants_json(req);
 	read_body(req, function (body) {
-		if (!body || !same_origin(req))
-			return send_page(resp, 400, login_page(null, 'Bad request.'));
+		if (!body || !same_origin(req)) {
+			return json ? send_json(resp, 400, {error: 'Bad request.'})
+				: send_page(resp, 400, login_page(null, 'Bad request.'));
+		}
 		var next = safe_next(body.next);
 		function refuse(message) {
+			if (json)
+				return send_json(resp, 401, {error: message});
 			send_page(resp, 401, login_page(next, message, body.user));
 		}
 		if (typeof body.user != 'string' || typeof body.pass != 'string')
@@ -420,13 +432,15 @@ web.route_post(/^\/login\/?$/, function (req, resp) {
 		persona.check_password(body.user, body.pass, req.ident.ip,
 					function (err, account, message) {
 			if (err)
-				return server_error(resp, err);
+				return server_error(resp, err, json);
 			if (!account)
 				return refuse(message || 'Wrong username or password.');
 			begin_session(req, account, 'password', !!body.remember,
 						function (err, cookie) {
 				if (err)
-					return server_error(resp, err);
+					return server_error(resp, err, json);
+				if (json)
+					return send_json(resp, 200, {}, cookie);
 				send_redirect(resp, next || default_destination(), cookie);
 			});
 		});
@@ -535,18 +549,26 @@ web.route_get(/^\/logout\/?$/, function (req, resp) {
 });
 
 web.route_post(/^\/logout\/?$/, function (req, resp) {
+	var json = wants_json(req);
+	function refuse() {
+		if (json)
+			return send_json(resp, 400, {error: 'Bad request.'});
+		send_redirect(resp, '/login');
+	}
 	read_body(req, function (body) {
 		var token = persona.extract_login_cookie(req.cookies);
 		if (!body || !token || !same_origin(req))
-			return send_redirect(resp, '/login');
+			return refuse();
 		persona.check_cookie(token, function (err, ident) {
 			if (err || ident.csrf !== body.csrf)
-				return send_redirect(resp, '/login');
+				return refuse();
 			persona.destroy_session(token, function (err) {
 				if (err)
-					return server_error(resp, err);
-				send_redirect(resp, '/login',
-						persona.clear_cookie(SECURE));
+					return server_error(resp, err, json);
+				var cookie = persona.clear_cookie(SECURE);
+				if (json)
+					return send_json(resp, 200, {}, cookie);
+				send_redirect(resp, '/login', cookie);
 			});
 		});
 	});
@@ -568,6 +590,42 @@ web.route_get(/^\/account\/?$/, function (req, resp) {
 					return server_error(resp, err);
 				send_page(resp, 200, account_page(session, passkeys,
 						sessions, safe_next(req.query.next)));
+			});
+		});
+	});
+});
+
+// What the account page shows, as data for the in-board staff panel.
+// Session tokens and password hashes never leave the server.
+web.route_get(/^\/account\/info$/, function (req, resp) {
+	current_session(req, function (err, session) {
+		if (err)
+			return server_error(resp, err, true);
+		if (!session)
+			return send_json(resp, 401, {error: 'Not logged in.'});
+		persona.list_passkeys(session.user, function (err, passkeys) {
+			if (err)
+				return server_error(resp, err, true);
+			persona.list_sessions(session.user, function (err, sessions) {
+				if (err)
+					return server_error(resp, err, true);
+				send_json(resp, 200, {
+					user: session.user,
+					auth: session.auth,
+					csrf: session.csrf,
+					passkeys: passkeys.map(function (key) {
+						return {id: key.id, name: key.name,
+							created: +key.created || 0,
+							used: +key.used || 0};
+					}),
+					sessions: sessions.map(function (s) {
+						return {id: s.id, current: s.id == session.id,
+							ua: s.ua || '', ip: s.login_ip || '',
+							via: s.via || 'password',
+							created: +s.created || 0,
+							seen: +s.seen || 0};
+					}),
+				});
 			});
 		});
 	});

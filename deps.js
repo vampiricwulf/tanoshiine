@@ -85,6 +85,7 @@ exports.CLIENT_DEPS = [
 	'client/catalog.js',
 	'client/mobile.js',
 	'client/postalert.js',
+	'client/staff.js',
 ];
 
 exports.SERVER_STATE = [

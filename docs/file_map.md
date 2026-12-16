@@ -27,6 +27,7 @@
 	* __options.js__	User options and options-panel rendering
 	* __posting.js__	Post form logic
 	* __scroll.js__		Page scrolling and lock-to-bottom
+	* __staff.js__		Unlisted staff login and account panel
 * __curfew/__
 	* __client.js__		Performs the client-side DOM teardown
 	* __server.js__		Closes access to boards on time-based configuration

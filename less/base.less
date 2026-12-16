@@ -704,6 +704,82 @@ figure {
  margin-bottom: 7px;
  min-width: 100px;
 }
+// Held down, the feedback button opens the staff panel (client/staff.js).
+// Keep the browser's own long-press menus and text selection out of it.
+#feedback {
+ -webkit-touch-callout: none;
+ -webkit-user-select: none;
+ -moz-user-select: none;
+ user-select: none;
+}
+// .modal brings the theme's colours, and a few things to undo
+#staffPanel {
+ position: fixed;
+ top: 3em;
+ right: 1em;
+ width: 24em;
+ max-width: 92vw;
+ max-height: 80vh;
+ box-sizing: border-box;
+ overflow: auto;
+ -webkit-overflow-scrolling: touch;
+ white-space: normal;
+ text-align: left;
+ z-index: 1000;
+ label {
+  display: block;
+ }
+ input[type=text],
+ input[type=password] {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0.2em 0 0.6em;
+ }
+ label input[type=checkbox] {
+  display: inline;
+ }
+ // The rules above would otherwise show what is meant to stay hidden
+ [hidden] {
+  display: none !important;
+ }
+ .staffClose {
+  float: right;
+  font-size: 140%;
+  line-height: 1;
+  text-decoration: none;
+ }
+}
+// Phones: the whole width, fields that do not make iOS zoom in on focus
+// (it does below 16px) and buttons big enough for a thumb
+@media screen and (max-width: 640px) {
+ #staffPanel {
+  top: 0.5em;
+  right: 0.5em;
+  left: 0.5em;
+  width: auto;
+  max-width: none;
+  max-height: ~"calc(100vh - 1em)";
+  font-size: 16px;
+  input {
+   font-size: 16px;
+  }
+  input[type=button],
+  input[type=submit] {
+   min-height: 2.6em;
+   padding: 0 1em;
+  }
+  input[type=checkbox] {
+   width: 1.3em;
+   height: 1.3em;
+   vertical-align: middle;
+  }
+  .staffClose {
+   font-size: 220%;
+   padding: 0 0.2em 0.2em 0.6em;
+  }
+ }
+}
 body > #feedback {
  color: gray;
  position: absolute;

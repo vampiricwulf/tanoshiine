@@ -53,6 +53,14 @@ function show_toolbox() {
 	$controls.append($('<a/>', {
 		href: '/account?next=' + encodeURIComponent(location.pathname),
 		text: 'Account',
+		click: function (event) {
+			// In place, where the panel is there to do it
+			if (window.staffPanel) {
+				event.preventDefault();
+				event.stopPropagation();
+				staffPanel.open();
+			}
+		},
 	}));
 
 	$toolbox.append($controls).insertBefore(THREAD ? 'hr:last' : $ceiling);

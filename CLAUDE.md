@@ -131,6 +131,7 @@ Staff log in at `/login` with accounts stored in Redis (scrypt-hashed passwords)
 
 - `server/persona.js` — accounts, sessions, passkey storage, login attempt limiting. The Redis key layout is documented at the top of the file.
 - `server/login.js` — the `/login`, `/logout` and `/account` routes and their self-contained HTML pages (inline CSS/JS, not part of the gulp bundles).
+- `client/staff.js` — the same login and account functions as a panel inside the board, so staff need not leave it. It is deliberately unlisted: it opens by holding down the feedback button (`#feedback`, the banner's mail icon or the "Feedback" link), with Alt+Shift+L, or from the mod toolbox's Account link. It talks JSON to the routes in `server/login.js` (which answer JSON when the request body is JSON) and reloads the page after a login or logout. Its layout, including the phone layout, is `#staffPanel` in `less/base.less`. A change to the login or account flow has to be made in both places.
 - `server/webauthn.js` — passkey verification as pure functions with no dependencies. The browser supplies the public key in SPKI form, so there is no CBOR parsing.
 - `upkeep/account.js` — CLI to add/remove accounts, reset passwords, change roles and end sessions.
 
