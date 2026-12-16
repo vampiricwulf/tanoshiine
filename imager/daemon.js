@@ -530,26 +530,35 @@ IU.exifdel = function () {
 	var image = this.image, self = this;
 	if (image.video || image.ext == '.svg' || !config.DEL_EXIF)
 		return self.sha1();
-	child_process.execFile(exiftoolBin, ['-all=', '-tagsFromFile', '@', '-Orientation', image.path],
-		function(err, stdout, stderr){
+	function fail(err, stderr) {
+		// Usually an exiftool too old to write the format in question
+		winston.warn('Exiftool failure on ' + image.ext + ': '
+				+ String(stderr || err).trim());
+		self.failure(Muggle('Unable to strip metadata from this file.'));
+	}
+	// Drop everything but the orientation, which thumbnailing relies on.
+	// -m: a bare JPEG XL codestream has to be wrapped in a container to be
+	//     written, which exiftool considers a (minor) error.
+	// -overwrite_original: otherwise the unstripped file is left behind in
+	//     the tmp directory as a backup.
+	child_process.execFile(exiftoolBin, ['-m', '-overwrite_original',
+			'-all=', '-tagsFromFile', '@', '-Orientation', image.path],
+			function (err, stdout, stderr) {
+		if (err)
+			return fail(err, stderr);
+		child_process.execFile(exiftoolBin, ['-Orientation', image.path],
+				function (err, stdout, stderr) {
 			if (err)
-				return self.failure(Muggle('Exiftool error: ' + stderr));
-			child_process.execFile(exiftoolBin, ['-Orientation', image.path],
-				function (err, stdout, stderr){
-					if (err)
-						return self.failure(Muggle('Exiftool error: ' + stderr));
-					var match = stdout.match(/rotate (\d+)/i);
-					var degrees = match ? match[1] : "0";
-					var rotated = (degrees === "90" || degrees === "270");
-					if (rotated){
-						self.image.dims = image.dims.reverse();
-						self.image.rotated = true;
-					}
-					self.sha1();
-				}
-			);
-		}
-	);
+				return fail(err, stderr);
+			var match = stdout.match(/rotate (\d+)/i);
+			var degrees = match ? match[1] : "0";
+			if (degrees === "90" || degrees === "270") {
+				image.dims = image.dims.reverse();
+				image.rotated = true;
+			}
+			self.sha1();
+		});
+	});
 };
 
 IU.sha1 = function(){
