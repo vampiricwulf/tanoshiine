@@ -1,6 +1,8 @@
 var config = {
 	LISTEN_PORT: 8000,
 	// Host address to listen on. Use null for localhost
+	// Address to listen on. Use '127.0.0.1' behind a reverse proxy on the same
+	// machine, so the port is not reachable from outside (null: everywhere)
 	LISTEN_HOST: null,
 	// Debuging mode. Do not use in production
 	DEBUG: true,
@@ -57,10 +59,14 @@ var config = {
 // Note: upkeep/clean.js is not needed with this option enabled
 	VOLATILE: false,
 
-// RIP PERSONA
-// Using default nginx htpasswd login on login/mod/logout pages to set cookies, look at nginx example for how to set those up
+// Staff log in at /login with accounts managed by `node upkeep/account.js`,
+// and can add passkeys and see their sessions at /account.
+// Passkeys are bound to MAIN_SERVER_ORIGIN from imager/config.js, which has
+// to be the exact https:// address the site is served from.
 	LOGIN_COOKIE_DOMAIN: 'example.com',
-	LOGIN_SESSION_TIME: 60*60*24*14,
+// Seconds of disuse after which a staff session ends. Using a session
+// extends it, so active staff stay logged in.
+	LOGIN_SESSION_TIME: 60*60*24*90,
 	// Translate IP's into more human-readable mnemonics
 	IP_MNEMONIC: true,
 	// Enable staff to assign custom tags to poster IPs

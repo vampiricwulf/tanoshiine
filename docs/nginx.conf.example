@@ -66,19 +66,14 @@ http {
 		index index.html;
 		client_max_body_size 30M;
 
-		# These logins are created by: htpasswd -c /etc/nginx/.<ROLE>passwd <USERNAME>
-		# Do without the -c flag after making the first user in the file
-
-		location /login {
-			auth_basic "Admin Login";
-			auth_basic_user_file /etc/nginx/.adminpasswd;
-			try_files $uri $uri/ @boards;
-		}
-
-		location /mod {
-			auth_basic "Moderator Login";
-			auth_basic_user_file /etc/nginx/.modpasswd;
-			try_files $uri $uri/ @boards;
+		# Staff log in at /login, which the app handles itself. Accounts are
+		# created with: node upkeep/account.js add <USERNAME> <admin|mod>
+		# Do NOT put basic auth on it. Optionally rate limit it, with
+		#   limit_req_zone $binary_remote_addr zone=stafflogin:10m rate=30r/m;
+		# in the http block:
+		location ~ ^/(login|logout|account)(/|$) {
+			# limit_req zone=stafflogin burst=20 nodelay;
+			try_files $uri @boards;
 		}
 
 
@@ -99,7 +94,10 @@ http {
 			proxy_set_header Host $http_host;
 			proxy_set_header X-NginX-Proxy true;
 
-			proxy_pass http://127.0.0.1:8000; # LISTEN_HOST and LISTEN_PORT from config.js
+			# LISTEN_HOST and LISTEN_PORT from config.js. Keep LISTEN_HOST at
+			# 127.0.0.1 (or firewall the port), so that the app can only be
+			# reached through this proxy.
+			proxy_pass http://127.0.0.1:8000;
 			proxy_redirect off;
 
 			proxy_http_version 1.1;

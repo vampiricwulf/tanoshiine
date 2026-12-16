@@ -222,6 +222,26 @@ exports.make_pagination_html = function (info) {
 var returnHTML = common.action_link_html('.', 'Return').replace(
 		'span', 'span id="bottom"').replace('</span>', '] [<a href="#">Top</a></span>');
 
+// Shown to staff whose session ran out, in place of the mod tools just
+// silently vanishing. Dismissing it forgets the dead login cookie.
+var staleLoginHtml = '<div id="staleLogin" style="position:fixed;right:1em;'
+	+ 'bottom:1em;z-index:999;padding:.5em .8em;background:#282a2e;'
+	+ 'color:#c5c8c6;border:1px solid #cc6666;border-radius:3px">'
+	+ 'Staff session expired. <a id="staleLoginLink" href="/login">'
+	+ 'Log in again</a> <a id="staleLoginDismiss" href="#" '
+	+ 'title="Dismiss">&times;</a></div>\n<script>(function () {\n'
+	+ 'document.getElementById("staleLoginLink").href = "/login?next="\n'
+	+ '	+ encodeURIComponent(location.pathname + location.search);\n'
+	+ 'document.getElementById("staleLoginDismiss").onclick = '
+	+ 'function (e) {\n	e.preventDefault();\n'
+	+ '	var gone = "a=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT";\n'
+	+ '	var host = location.hostname.split(".");\n'
+	+ '	document.cookie = gone;\n'
+	+ '	for (var i = 0; i < host.length - 1; i++)\n'
+	+ '		document.cookie = gone + "; domain=" + host.slice(i).join(".");\n'
+	+ '	document.getElementById("staleLogin").remove();\n};\n'
+	+ '})();</script>\n';
+
 exports.write_page_end = function (out, ident, returnLink, min) {
 	if (returnLink)
 		out.write(returnHTML);
@@ -233,5 +253,7 @@ exports.write_page_end = function (out, ident, returnLink, min) {
 			out.write('<script src="../admin.js"></script>\n');
 		else if (caps.can_moderate(ident))
 			out.write('<script src="../mod.js"></script>\n');
+		else if (ident.staleLogin)
+			out.write(staleLoginHtml);
 	}
 };

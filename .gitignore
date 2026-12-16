@@ -34,3 +34,7 @@ www/vint
 .vs/*
 /.vagrant/
 *.bak
+
+# Live server config dropped in for editing; never commit
+/nginx.conf
+/nginx.conf.orig

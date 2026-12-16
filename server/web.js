@@ -90,6 +90,8 @@ function handle_resource(req, resp, resource) {
 				return forbidden(resp, 'No cookie.');
 			else if (!err)
 				_.extend(req.ident, ident);
+			else
+				req.ident.staleLogin = true;
 			resource.head.apply(null, args);
 		});
 	}
@@ -208,6 +210,8 @@ function auth_passthrough(handler, req, resp, params) {
 	persona.check_cookie(cookie, function (err, ident) {
 		if (!err)
 			_.extend(req.ident, ident);
+		else
+			req.ident.staleLogin = true;
 		handler(req, resp, params);
 	});
 }

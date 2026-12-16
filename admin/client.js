@@ -50,6 +50,11 @@ function show_toolbox() {
 		$controls.append($radio, $label, ' ');
 	});
 
+	$controls.append($('<a/>', {
+		href: '/account?next=' + encodeURIComponent(location.pathname),
+		text: 'Account',
+	}));
+
 	$toolbox.append($controls).insertBefore(THREAD ? 'hr:last' : $ceiling);
 }
 

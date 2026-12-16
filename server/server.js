@@ -249,16 +249,8 @@ if(config.SUGGESTIONBOX){
   web.route_post(/^\/suggestionbox$/, suggest.newIssue);
 }
 
-web.route_get(/^\/login$/, function (req, resp) {
-	persona.set_cookie(resp, {auth: 'Admin'});
-});
-web.route_get(/^\/mod$/, function (req, resp) {
-	persona.set_cookie(resp, {auth: 'Moderator'});
-});
-web.route_get(/^\/logout$/, persona.logout);
-web.resource(/^\/(login|mod|logout)\/$/, function (req, params, cb) {
-	cb(null, 'redirect', '../' + params[1]);
-});
+// Staff login, logout and account pages
+require('./login');
 
 
 function write_mod_js(resp, ident) {
@@ -528,6 +520,8 @@ web.resource(/^\/(\w+)\/(\d+)$/, function (req, params, cb) {
 				etag += '-locked';
 			if (req.ident.auth)
 				etag += '-auth';
+			if (req.ident.staleLogin)
+				etag += '-stale';
 
 			var info = {etag: etag, req: req};
 			hooks.trigger_sync('buildETag', info);

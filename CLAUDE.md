@@ -116,7 +116,22 @@ The extension lists are duplicated for the client, which has no module system: `
 
 ### Auth
 
-nginx handles `/login` and `/mod` via htpasswd. The app verifies mod sessions via cookies in `server/persona.js`. IP-based access control (bans, timeouts, suspensions) is managed in `server/caps.js` using sorted arrays from Redis.
+Staff log in at `/login` with accounts stored in Redis (scrypt-hashed passwords), or with a passkey. nginx plays no part in authentication, and the login routes must never grant anything on a bare GET.
+
+- `server/persona.js` — accounts, sessions, passkey storage, login attempt limiting. The Redis key layout is documented at the top of the file.
+- `server/login.js` — the `/login`, `/logout` and `/account` routes and their self-contained HTML pages (inline CSS/JS, not part of the gulp bundles).
+- `server/webauthn.js` — passkey verification as pure functions with no dependencies. The browser supplies the public key in SPKI form, so there is no CBOR parsing.
+- `upkeep/account.js` — CLI to add/remove accounts, reset passwords, change roles and end sessions.
+
+Things to know:
+- **Sessions slide**: `check_cookie` extends a session's Redis TTL as it is used (`LOGIN_SESSION_TIME` of disuse ends it). The cookie itself is long-lived; Redis is the authority.
+- **`check_cookie` returns only `auth`, `csrf`, `user` and `email`** (the username; audit log entries use it). Callers merge the result into `req.ident`, so never return raw session fields from it.
+- **The session cookie is not HttpOnly** because the client sends `document.cookie` over the websocket in `SYNCHRONIZE` to authenticate the connection. A websocket keeps its identity until it reconnects, even if the session is ended.
+- **Passkeys are bound to `MAIN_SERVER_ORIGIN`** from `imager/config.js` (or `LOGIN_ORIGIN` in `config.js`): the origin must match exactly and its host is the WebAuthn relying party ID. They need HTTPS (or localhost).
+- **Expired sessions**: a request with a dead login cookie gets `req.ident.staleLogin`, and `server/render.js` shows a "session expired, log in again" notice linking back to the current page.
+- State-changing account routes are POST with the session's CSRF token and an Origin check.
+
+IP-based access control (bans, timeouts, suspensions) is managed in `server/caps.js` using sorted arrays from Redis.
 
 ### Hot Reload
 
