@@ -13,6 +13,9 @@ function can_access_board(ident, board) {
 		return true;
 	if (board == config.STAFF_BOARD && !can_moderate(ident))
 		return false;
+	// The archive is for staff only
+	if (board == 'archive' && !can_moderate(ident))
+		return false;
 	if (ident.ban || ident.suspension)
 		return false;
 	if (!temporal_access_check(ident, board))

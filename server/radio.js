@@ -52,6 +52,11 @@ function monitor(last) {
 		}
 		else {
 			update_banner(info, function () {
+				// Back off after a failed poll (err is the poll's)
+				if (err) {
+					winston.error(err);
+					interval = LONG_INTERVAL;
+				}
 				if (clear)
 					info = null;
 				setTimeout(monitor.bind(null, info), interval);

@@ -43,3 +43,7 @@ www/vint
 
 # Local notes about the live deployment, loaded by pi; never commit
 /.pi/APPEND_SYSTEM.md
+
+# Copies of files as they are on the live server, and notes on them.
+# May contain credentials; never commit
+/server-notes/
