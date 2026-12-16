@@ -4,6 +4,25 @@
 yepnope(mediaURL + 'css/' + hotConfig.css['mod.css']);
 
 var $selectButton, $controls;
+
+// The archive is for staff only, so the page everyone gets has no link to
+// it (server/state.js). Put it back for us, where it would have been: after
+// the other boards.
+(function () {
+	var $nav = $('#navTop');
+	if (config.BOARDS.indexOf('archive') < 0 || !$nav.length
+			|| $nav.find('a[href="../archive/"]').length)
+		return;
+	var $boards = $nav.children('a').filter(function () {
+		var m = /^\.\.\/(\w+)\/$/.exec($(this).attr('href') || '');
+		return m && config.BOARDS.indexOf(m[1]) >= 0;
+	});
+	var $link = $('<a/>', {href: '../archive/', text: 'archive'});
+	if ($boards.length)
+		$boards.last().after(' / ', $link);
+	else
+		$nav.contents().first().after($link);
+})();
 window.loggedInUser = IDENT.email;
 window.x_csrf = IDENT.csrf;
 

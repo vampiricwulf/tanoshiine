@@ -289,21 +289,19 @@ exports.reload_hot_resources = function (cb) {
 function make_navigation_html() {
 	if (!HOT.INTER_BOARD_NAVIGATION)
 		return '';
-	var bits = ['<b id="navTop">['];
-	// Actual boards
-	config.BOARDS.forEach(function (board, i) {
-		if (board == config.STAFF_BOARD)
-			return;
-		if (i > 0)
-			bits.push(' / ');
-		bits.push('<a href="../'+board+'/">'+board+'</a>');
+	// Boards only staff may enter (see can_access_board() in caps.js) are
+	// not advertised to everyone. Staff get the archive's link from the mod
+	// script (admin/client.js).
+	var links = config.BOARDS.filter(function (board) {
+		return board != config.STAFF_BOARD && board != 'archive';
+	}).map(function (board) {
+		return '<a href="../'+board+'/">'+board+'</a>';
 	});
 	// Add custom URLs to board navigation
 	config.PSUEDO_BOARDS.forEach(function(item) {
-		bits.push(' / <a href="'+item[1]+'/">'+item[0]+'</a>');
+		links.push('<a href="'+item[1]+'/">'+item[0]+'</a>');
 	});
-	bits.push(']</b>');
-	return bits.join('');
+	return '<b id="navTop">[' + links.join(' / ') + ']</b>';
 }
 
 function read_exits(file, cb) {
