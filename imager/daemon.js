@@ -626,7 +626,7 @@ MediaJob.prototype.video_still = function (seek) {
 			if (seek > 0)
 				return self.video_still(0);
 			winston.warn('ffmpeg still failure: '
-					+ String(stderr || err).slice(0, 500));
+					+ failure_text(err, stderr));
 			self.abort('Unable to decode video.', stderr || err);
 		});
 	});
@@ -670,13 +670,18 @@ MediaJob.prototype.audio_still = function () {
 			self.succeed();
 		});
 	}
-	var half = Math.floor(total / 2);
-	var seek = half <= 10 ? Math.floor(total - total / 10) : half;
-	var args = ffmpeg_args(inputGuard, ['-i', this.src,
+	// A picture of half a minute from the middle. The audio is sought to
+	// that point first: rendering a scrolling spectrum from the start and
+	// taking the frame at that time, as this used to, took a quarter of a
+	// minute for a four minute song and timed out on anything longer.
+	var SPAN = 30;
+	var start = Math.max(0, Math.floor(total / 2 - SPAN / 2));
+	var args = ffmpeg_args(inputGuard, ['-ss', String(start),
+			'-t', String(SPAN), '-i', this.src,
 			'-filter_complex', '[0:' + this.info.audio_index + ']'
-				+ 'showspectrum=mode=separate:color=intensity'
-				+ ':slide=1:scale=cbrt[v]',
-			'-map', '[v]', '-ss', String(seek),
+				+ 'showspectrumpic=s=640x512:mode=separate'
+				+ ':color=intensity:scale=cbrt:legend=0[v]',
+			'-map', '[v]',
 			'-frames:v', '1', '-f', 'image2', '-update', '1',
 			'-c:v', 'png', '-y', this.dest]);
 	child_process.execFile(ffmpegBin, args, FFMPEG_OPTS,
@@ -684,12 +689,20 @@ MediaJob.prototype.audio_still = function () {
 		self.check_still(function (ok) {
 			if (ok)
 				return self.succeed();
-			winston.warn('ffmpeg spectrum failure: '
-					+ String(stderr || err).slice(0, 500));
+			winston.warn('ffmpeg spectrum failure: ' + failure_text(err, stderr));
 			self.abort('Unable to decode audio.', stderr || err);
 		});
 	});
 };
+
+// What ffmpeg had to say for itself, for the log. (An exec error's message
+// starts with the whole command line, which is no help.)
+function failure_text(err, stderr) {
+	var said = String(stderr || '').trim();
+	if (err && err.killed)
+		said = 'timed out. ' + said;
+	return (said || String(err)).slice(-500);
+}
 
 IU.verify_media = function (err, info) {
 	if (err)
