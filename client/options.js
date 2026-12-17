@@ -543,18 +543,13 @@ function parent_model($el) {
 
 	/* POST ALERT */
 
-	function option_post_alert(toggle) {
-		if (toggle && dispatcher[DEF.POST_ALERT_SYNC]) {
-			dispatcher[DEF.POST_ALERT_SYNC]();
-		} else if (!toggle) {
-			$("#navTop > a").get().forEach(function(a) { a.setAttribute('data-value', '') })
-		}
-	}
+	// client/postalert.js follows the option by itself
+	function option_post_alert(toggle) { }
 
 	option_post_alert.id = 'postAlert';
 	option_post_alert.label = 'Post Alerter';
 	option_post_alert.type = 'checkbox';
-	option_post_alert.tooltip = 'See activity from other threads.';
+	option_post_alert.tooltip = 'Count the posts you have not seen yet beside each board. Visiting a board or thread marks it as seen.';
 	option_post_alert.tab = tabs.Style;
 
 	/* CUSTOM USER-SET BACKGROUND */

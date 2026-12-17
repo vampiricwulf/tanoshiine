@@ -101,10 +101,10 @@ function mark_curfew_links() {
 		? 'Open' + (when ? ' until ' + when : '')
 		: 'Closed' + (when ? ', opens at ' + when : '');
 	boards.forEach(function (board) {
-		$('#navTop > a[href="../' + board + '/"]')
+		var $link = $('#navTop > a[href="../' + board + '/"]')
 			.toggleClass('curfewOpen', state.open)
-			.toggleClass('curfewClosed', !state.open)
-			.attr('title', title);
+			.toggleClass('curfewClosed', !state.open);
+		nav_note($link, 'curfew', title);
 	});
 	// Again when it changes, and now and then in case the clock was off
 	var wait = state.changes ? state.changes.getTime() - now + 1000

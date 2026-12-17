@@ -16,6 +16,24 @@ var postSM = new FSM('none');
 var TAB_ID = random_id();
 var CONN_ID;
 
+// Notes shown as the tooltip of links in the board navigation. Each kind
+// ('curfew', 'alert') is set by its own feature; an empty text removes it.
+function nav_note($links, kind, text) {
+	$links.each(function () {
+		var $link = $(this);
+		var notes = $link.data('navNotes') || {};
+		notes[kind] = text || '';
+		$link.data('navNotes', notes);
+		var all = ['curfew', 'alert'].map(function (kind) {
+			return notes[kind];
+		}).filter(Boolean);
+		if (all.length)
+			$link.attr('title', all.join(' \u2014 '));
+		else
+			$link.removeAttr('title');
+	});
+}
+
 var isMobile = /Android|iP(?:hone|ad|od)|Windows Phone/.test(navigator.userAgent);
 
 var oneeSama = new OneeSama(function (num) {

@@ -733,12 +733,8 @@ dispatcher[common.INSERT_POST] = function (msg, client) {
 		allocate_post(msg, client, function (err) {
 			if (err)
 				client.kotowaru(Muggle("Allocation failure.", err));
-			else 
-				try{
-					okyaku.push([client.post.op, common.POST_ALERT, client.board]);
-				} catch (err) {
-	
-				}
+			else
+				postalert.announce(client.post, client.board);
 		});
 		return true;
 	}
@@ -747,12 +743,8 @@ dispatcher[common.INSERT_POST] = function (msg, client) {
 			allocate_post(msg, client, function (err) {
 				if (err)
 					client.kotowaru(Muggle("Allocation failure.", err));
-				else 
-					try{
-						okyaku.push([client.post.op, common.POST_ALERT, client.board]);
-					} catch (err) {
-		
-					}
+				else
+					postalert.announce(client.post, client.board);
 			});
 		}).catch((err) => {
 			client.kotowaru(Muggle("Captcha failure: "+err, err));

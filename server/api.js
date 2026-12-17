@@ -125,6 +125,39 @@ app.get(/\/api\/size\/([a-z0-9]+)\/?/, function(req, res){
 	});
 });
 
+// The sizes of all threads on all boards open to the requester, for the
+// Post Alerter: {board: {thread number: reply count}}
+app.get(/\/api\/sizes\/?$/, function (req, res) {
+	res.set(JSONHeaders);
+	// The archive is too large for this, and nobody posts there
+	var boards = config.BOARDS.filter(function (board) {
+		return board != 'archive' && board != config.STAFF_BOARD
+			&& caps.can_access_board(req.ident, board);
+	});
+	var sizes = {};
+	(function next(i) {
+		if (i >= boards.length)
+			return res.json(sizes);
+		var board = boards[i];
+		r.zrange('tag:' + db.tag_key(board) + ':threads', 0, -1,
+					function (err, nums) {
+			if (err)
+				return res.sendStatus(500);
+			sizes[board] = {};
+			if (!nums || !nums.length)
+				return next(i + 1);
+			getThreadSizes(nums, function (err, threads) {
+				if (err)
+					return res.sendStatus(500);
+				threads.forEach(function (thread) {
+					sizes[board][thread[0].num] = thread[0].replies;
+				});
+				next(i + 1);
+			});
+		});
+	})(0);
+});
+
 // Check board existanace and access rights
 function invalid(req, board){
 	if (!caps.can_access_board(req.ident, board))
