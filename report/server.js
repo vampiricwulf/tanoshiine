@@ -11,7 +11,12 @@ var caps = require('../server/caps'),
 	querystring = require('querystring'),
 	request = require('request'),
 	winston = require('winston'),
-	geo = require('geoip-country');
+	geoip = require('../server/geoip');
+
+// Where an address is, for the moderation log
+function where(ip) {
+	return geoip.lookup(ip).place || 'Unknown ' + ip;
+}
 
 function report(reporter_ident, op, num, description, cb) {
 
@@ -41,9 +46,9 @@ function report(reporter_ident, op, num, description, cb) {
 			var offender = maybe_mnemonic(post.ip);
 			name += ' # ' + offender.mnemonic + (offender.tag ? ' "' + offender.tag + '"' : '');
 		}
-		var body = {'rcountry': geo.lookup(reporter_ident.ip) ? geo.lookup(reporter_ident.ip).country : "Unknown " + reporter_ident.ip,
+		var body = {'rcountry': where(reporter_ident.ip),
 			'offender': name,
-			'ocountry': geo.lookup(post.ip) ? geo.lookup(post.ip).country : "Unknown " + post.ip,
+			'ocountry': where(post.ip),
 			'desc': description,
 			'thumb': (post.image && !post.hideimg ? image_preview(post.image).src : ''),
 			'img': (post.image && !post.hideimg ? image_preview(post.image).full : '')
@@ -59,14 +64,12 @@ function send_modlog(ident, type, content, cb) {
 		return;
 	}
 	const responsible =  maybe_mnemonic(ident.ip);
-	const rlookup = geo.lookup(ident.ip);
-	const rcountry =  rlookup ? rlookup.country : `Unknown ${ident.ip}`;
+	const rcountry = where(ident.ip);
 
 	if (type === "Ban/Unban") {
 		//content here is just the ip that's getting banned and the duration, do the lookup for country and mnemonic here
 		let mnemonic = maybe_mnemonic(content.ip);
-		let clookup = geo.lookup(content.ip);
-		let country =  clookup ? clookup.country : `Unknown ${content.ip}`
+		let country = where(content.ip);
 		let duration = content.duration === 0 ? "unban" : Number.isInteger(content.duration) ? (content.duration / 1000 +" seconds") : content.duration;
 		content = `${content.ip} # ${mnemonic.mnemonic || '???'}${mnemonic.tag || ""}`+"\nCountry: "+country+"\nDuration: "+duration;
 	}

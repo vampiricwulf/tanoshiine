@@ -47,3 +47,6 @@ www/vint
 # Copies of files as they are on the live server, and notes on them.
 # May contain credentials; never commit
 /server-notes/
+
+# IP location databases, downloaded by upkeep/geoip.js
+/geoip/

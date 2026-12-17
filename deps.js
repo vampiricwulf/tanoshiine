@@ -25,6 +25,7 @@ exports.SERVER_DEPS = [
 	'server/archive.js',
 	'server/birthdays.js',
 	'server/caps.js',
+	'server/geoip.js',
 	'server/msgcheck.js',
 	'server/okyaku.js',
 	'server/opts.js',

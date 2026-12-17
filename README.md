@@ -53,6 +53,7 @@ Note: The git master branch contains the development version of the board. For m
 * upkeep/backup.js - uploads rdb to S3
 * upkeep/backup.sh - MEGA backup script
 * upkeep/clean.js - deletes archived images
+* upkeep/geoip.js - Downloads the IP location databases staff lookups use (run monthly)
 * upkeep/purge_bans.sh - Removes all bans
 * upkeep/account.js - Manages staff accounts: add, remove, reset passwords, import htpasswd files
 * upkeep/purge_mod_sessions.sh - Closes all active moderator sessions

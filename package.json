@@ -42,7 +42,6 @@
 		"winston": "^0.9.0"
 	},
 	"optionalDependencies": {
-		"geoip-country": "^3.2.1",
 		"@octokit/rest": "^18.0.0",
 		"send": "^0.11.0"
 	}

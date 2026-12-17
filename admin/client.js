@@ -234,7 +234,11 @@ var AddressView = Backbone.View.extend({
 		var $el = this.$el;
 		if (IDENT.auth == 'Admin') {
 			$('<span/>', {"class": 'ip'}).appendTo($el);
-			$('<span/>', {"class": 'geo'}).appendTo($el);
+			// Where the address is registered, and with whom
+			$('<div/>', {"class": 'geo', title: 'Where this network is '
+				+ 'registered and who runs it. The country is reliable, '
+				+ 'the city a guess; VPNs, hosting and mobile networks can '
+				+ 'be anywhere. IP geolocation by DB-IP.com'}).appendTo($el);
 			$el.append(' &nbsp; ', $('<input/>', {
 				"class": 'sel-all',
 				type: 'button',
@@ -271,7 +275,7 @@ var AddressView = Backbone.View.extend({
 			return this;
 		}
 		this.$('.ip').text(attrs.ip);
-		this.$('.geo').text(" "+attrs.geo);
+		this.$('.geo').text(attrs.geo || '');
 		if (config.IP_TAGGING) {
 			var $name = this.$('.name');
 			if (!this.focusedName) {

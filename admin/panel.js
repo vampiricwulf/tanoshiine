@@ -3,37 +3,80 @@ var _ = require('underscore'),
     caps = require('../server/caps'),
     common = require('../common'),
 	config = require('../config'),
-	geo = require('geoip-country'),
+	geoip = require('../server/geoip'),
     okyaku = require('../server/okyaku'),
     STATE = require('../server/state');
 
-var LOOKUP = {};
 var ADDRS = STATE.dbCache.addresses;
 authcommon.modCache.addresses = ADDRS;
 var ip_key = authcommon.ip_key;
 
-STATE.emitter.on("change:clientsByIP", (ip, clients) => {
-	if (LOOKUP[ip]) return; //That way it should only try to load the name the very first time the ip connects
-	var lookup = geo.lookup(ip);
+/*
+ * What staff get to know of an address: where it is, whose network it is
+ * on, and what we have on record for it in redis (its name, a ban).
+ * Kept in ADDRS, by ip_key, from the first time it is asked for or seen.
+ * cb(err, addr), should the record be wanted; the entry is there at once,
+ * marked shallow until the record has been read.
+ */
+function load_address(ip, cb) {
 	var key = ip_key(ip);
-	let addr;
-	ADDRS[key] = addr = {
-		ip: ip,
-		key: key,
-		geo: lookup ? lookup.country : "unknown",
-		shallow: true,
-	};
-	var r = connect();
-	r.hgetall("ip:" + key, function (err, info) {
+	var addr = ADDRS[key];
+	// (An entry without `geo` is just a name, from load_names() below)
+	if (addr && addr.geo !== undefined) {
+		if (cb)
+			addr.shallow ? addr.waiting.push(cb) : cb(null, addr);
+		return addr;
+	}
+	var where = geoip.lookup(ip);
+	addr = ADDRS[key] = {ip: ip, key: key, geo: where.text,
+		country: where.country, shallow: true};
+	// Not sent to clients (see address_view)
+	Object.defineProperty(addr, 'waiting', {value: cb ? [cb] : [],
+		writable: true});
+	connect().hgetall('ip:' + key, function (err, info) {
+		var waiting = addr.waiting;
+		addr.waiting = [];
 		if (err) {
-			if (ADDRS[key] === addr) delete ADDRS[key];
-			return;
+			// Try again next time
+			if (ADDRS[key] === addr)
+				delete ADDRS[key];
 		}
-		if (ADDRS[key] !== addr) return;
-
-		_.extend(addr, info);
+		else {
+			_.extend(addr, info);
+			addr.shallow = false;
+		}
+		waiting.forEach(function (cb) {
+			cb(err, addr);
+		});
 	});
-	LOOKUP[ip] = true;
+	return addr;
+}
+
+// The names staff gave to addresses show beside the posts made from them.
+// Know them from the start, not only once the address has come by again.
+(function load_names() {
+	var r = connect();
+	r.smembers('namedIPs', function (err, keys) {
+		if (err || !keys || !keys.length)
+			return;
+		var m = r.multi();
+		keys.forEach(function (key) {
+			m.hget('ip:' + key, 'name');
+		});
+		m.exec(function (err, names) {
+			if (err)
+				return;
+			keys.forEach(function (key, i) {
+				if (names[i] && !ADDRS[key])
+					ADDRS[key] = {key: key, name: names[i]};
+			});
+		});
+	});
+})();
+
+// Have it ready by the time somebody asks about a visitor
+STATE.emitter.on('change:clientsByIP', function (ip) {
+	load_address(ip);
 });
 
 function on_client_ip(ip, clients) {
@@ -53,7 +96,6 @@ function connect() {
 
 function address_view(addr) {
 	addr = _.extend({}, addr);
-	addr.shallow = false;
 	var clients = STATE.clientsByIP[addr.ip];
 	if (clients && clients.length)
 		addr.count = clients.length;
@@ -66,28 +108,9 @@ okyaku.dispatcher[authcommon.FETCH_ADDRESS] = function (msg, client) {
 	var ip = msg[0];
 	if (!authcommon.is_valid_ip(ip))
 		return false;
-	var key = ip_key(ip);
-	var addr = ADDRS[key];
-	if (addr) {
-		client.send([0, common.COLLECTION_ADD, 'addrs',
-				address_view(addr)]);
-		return true;
-	}
-
-	// Cache miss
-	var lookup = geo.lookup(ip);
-	ADDRS[key] = addr = {ip: ip, key: key, geo: lookup ? lookup.country : "unknown", shallow: true};
-	var r = connect();
-	r.hgetall('ip:'+key, function (err, info) {
-		if (err) {
-			if (ADDRS[key] === addr)
-				delete ADDRS[key];
+	load_address(ip, function (err, addr) {
+		if (err)
 			return client.kotowaru(err);
-		}
-		if (ADDRS[key] !== addr)
-			return;
-
-		_.extend(addr, info);
 		client.send([0, common.COLLECTION_ADD, 'addrs',
 				address_view(addr)]);
 	});
@@ -120,10 +143,7 @@ okyaku.dispatcher[authcommon.SET_ADDRESS_NAME] = function (msg, client) {
 			return client.kotowaru(err);
 
 		// should observe a publication for this cache update
-		var addr = ADDRS[key];
-		if (!addr)
-			addr = ADDRS[key] = {key: key, ip: ip};
-		addr.name = name;
+		load_address(ip).name = name;
 
 		var amend = {name: name};
 		client.send([0, common.MODEL_SET, ['addrs', key], amend]);
